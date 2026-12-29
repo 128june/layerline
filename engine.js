@@ -137,16 +137,24 @@
 
   /* ---------- Column classification for ingested tables ---------- */
   var CLASSIFY_RULES = [
+    { re: /(주민등록|여권번호|계좌번호|카드번호|신용카드|ssn|passport)/i, concept: 'GovernmentOrFinancialId', sensitivity: 'identifier', treatment: 'delete' },
     { re: /(e[-_ ]?mail|이메일)/i, concept: 'ContactInfo', sensitivity: 'identifier', treatment: 'delete' },
-    { re: /(phone|tel|mobile|전화|휴대|연락처)/i, concept: 'ContactInfo', sensitivity: 'identifier', treatment: 'delete' },
+    { re: /(phone|mobile|전화|휴대|연락처|(^|_)tel($|_))/i, concept: 'ContactInfo', sensitivity: 'identifier', treatment: 'delete' },
+    { re: /(^|_)(username|user_name|login_id)($|_)/i, concept: 'Identifier', sensitivity: 'identifier', treatment: 'tokenize' },
     { re: /(^|_)(name|이름|성명|고객명|회원명)($|_)/i, concept: 'PersonName', sensitivity: 'identifier', treatment: 'delete' },
     { re: /(birth|dob|생년|생일)/i, concept: 'DateOfBirth', sensitivity: 'quasi', treatment: 'generalize' },
-    { re: /(address|주소|region|지역|city|도시)/i, concept: 'Location', sensitivity: 'quasi', treatment: 'generalize' },
+    { re: /(^|_)(url|link|링크)($|_)/i, concept: 'SourceLink', sensitivity: 'identifier', treatment: 'delete' },
+    { re: /(^|_)(place|장소)($|_)/i, concept: 'LocationDetail', sensitivity: 'quasi', treatment: 'delete' },
+    { re: /(^|_)(lat|latitude|lon|lng|longitude)($|_)|위도|경도|좌표/i, concept: 'PreciseCoordinates', sensitivity: 'quasi', treatment: 'generalize' },
+    { re: /(address|주소|region|지역|도시|(^|_)city($|_))/i, concept: 'Location', sensitivity: 'quasi', treatment: 'generalize' },
+    { re: /(^|_)(mag|magnitude|규모)($|_)/i, concept: 'Magnitude', sensitivity: 'general', treatment: 'generalize' },
+    { re: /(^|_)(depth|깊이)($|_)|_km$/i, concept: 'Depth', sensitivity: 'general', treatment: 'generalize' },
+    { re: /(^|_)(status|type|net|magtype|category|종류|상태)($|_)/i, concept: 'Category', sensitivity: 'general', treatment: 'normalize' },
     { re: /(^|_)(id|key|no|번호|식별|회원번호|고객번호|user|member|customer)($|_)/i, concept: 'Identifier', sensitivity: 'identifier', treatment: 'tokenize' },
-    { re: /(date|time|_at$|일시|날짜|시간|일자)/i, concept: 'EventTime', sensitivity: 'general', treatment: 'normalize' },
+    { re: /(^|_)(date|time|datetime|timestamp)($|_)|_at$|일시|날짜|시간|일자/i, concept: 'EventTime', sensitivity: 'general', treatment: 'normalize' },
     { re: /(amount|price|cost|금액|가격|매출|결제)/i, concept: 'MonetaryAmount', sensitivity: 'general', treatment: 'normalize' },
-    { re: /(age|나이|연령)/i, concept: 'Age', sensitivity: 'quasi', treatment: 'generalize' },
-    { re: /(gender|sex|성별)/i, concept: 'Demographics', sensitivity: 'quasi', treatment: 'generalize' }
+    { re: /(^|_)(age|나이|연령)($|_)|연령대/i, concept: 'Age', sensitivity: 'quasi', treatment: 'generalize' },
+    { re: /(gender|성별|(^|_)sex($|_))/i, concept: 'Demographics', sensitivity: 'quasi', treatment: 'generalize' }
   ];
   function classifyColumn(name) {
     for (var i = 0; i < CLASSIFY_RULES.length; i++) {
@@ -159,6 +167,20 @@
   }
 
   /* ---------- Delimited / JSON parsing for ingestion ---------- */
+  // Duplicate or empty headers would silently overwrite earlier columns
+  // when rows become objects, so make them unique (a, a_2, col_3, ...).
+  // '__proto__' is renamed too: assigning it on a plain object does not
+  // create a normal property.
+  function dedupeHeaders(headers) {
+    var seen = {};
+    return headers.map(function (h, i) {
+      var name = String(h === null || h === undefined ? '' : h).trim() || ('col_' + (i + 1));
+      if (name === '__proto__') name = '__proto___col';
+      if (seen[name]) { var n = ++seen[name]; name = name + '_' + n; }
+      else seen[name] = 1;
+      return name;
+    });
+  }
   function parseDelimited(text) {
     var firstLine = String(text).split(/\r?\n/)[0] || '';
     var delimiter = firstLine.indexOf('\t') >= 0 ? '\t' : ',';
@@ -169,7 +191,7 @@
         if (ch === '"') {
           if (s[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
         } else field += ch;
-      } else if (ch === '"') inQuotes = true;
+      } else if (ch === '"' && field === '') inQuotes = true;
       else if (ch === delimiter) { row.push(field); field = ''; }
       else if (ch === '\n' || ch === '\r') {
         if (ch === '\r' && s[i + 1] === '\n') i++;
@@ -181,7 +203,7 @@
     row.push(field);
     if (row.length > 1 || row[0] !== '') rows.push(row);
     if (!rows.length) return { headers: [], rows: [] };
-    var headers = rows[0].map(function (h) { return h.trim(); });
+    var headers = dedupeHeaders(rows[0]);
     var body = rows.slice(1).map(function (r) {
       var obj = {};
       headers.forEach(function (h, idx) { obj[h] = r[idx] !== undefined ? r[idx] : ''; });
@@ -197,16 +219,21 @@
       for (var k in data) if (Array.isArray(data[k])) { arr = data[k]; break; }
     }
     if (!arr) throw new Error('No JSON array found');
+    if (!arr.some(function (item) { return item && typeof item === 'object' && !Array.isArray(item); })) {
+      throw new Error('JSON array contains no objects to use as table rows');
+    }
     var headers = [];
     arr.forEach(function (item) {
       if (item && typeof item === 'object') Object.keys(item).forEach(function (h) {
         if (headers.indexOf(h) < 0) headers.push(h);
       });
     });
+    var rawHeaders = headers;
+    headers = dedupeHeaders(headers);
     var rows = arr.map(function (item) {
       var obj = {};
-      headers.forEach(function (h) {
-        var v = item ? item[h] : '';
+      headers.forEach(function (h, idx) {
+        var v = item ? item[rawHeaders[idx]] : '';
         obj[h] = (v === null || v === undefined) ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
       });
       return obj;
@@ -328,6 +355,7 @@
     var year = Number(String(birthDate).slice(0, 4));
     if (!year) return 'unknown';
     var age = (refYear || 2026) - year;
+    if (age < 0 || age > 130) return 'unknown';
     if (age < 20) return '10s';
     if (age >= 70) return '70s+';
     return Math.floor(age / 10) * 10 + 's';
@@ -337,7 +365,7 @@
     return head.replace(/(특별자치도|특별자치시|특별시|광역시|도)$/, '') || 'unknown';
   }
   function parseAmount(value) {
-    if (typeof value === 'number') return value;
+    if (typeof value === 'number') return isFinite(value) ? value : null;
     var cleaned = String(value).replace(/[₩,\s원]/g, '');
     if (cleaned === '' || !/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
     return Number(cleaned);
@@ -399,27 +427,44 @@
     var conformed = [], rejects = [], registrations = {};
     rows.forEach(function (row) {
       function reject(reason) { rejects.push({ day: day, reason: reason, row: row }); }
-      if (row.member_key === '' || row.member_key === null || row.member_key === undefined) {
+      var memberKey = row.member_key;
+      if (typeof memberKey === 'string') memberKey = memberKey.trim();
+      if (memberKey === '' || memberKey === null || memberKey === undefined) {
         return reject('missing member_key');
       }
-      var signature = [row.member_key, row.event_type, row.amount, row.event_at].join('|');
-      if (state.seenSignatures.has(signature)) return reject('duplicate row');
+      // Objects/arrays would all stringify to the same hash input and
+      // collapse distinct members into one gif.
+      if ((typeof memberKey !== 'string' && typeof memberKey !== 'number') ||
+          (typeof memberKey === 'number' && !isFinite(memberKey))) {
+        return reject('invalid member_key');
+      }
       var amount = parseAmount(row.amount);
       if (amount === null) return reject('invalid amount: ' + row.amount);
       var eventDate = parseEventDate(row.event_at);
       if (!eventDate) return reject('invalid timestamp: ' + row.event_at);
+      var eventType = String(row.event_type || '').trim().toLowerCase() || 'unknown';
+      // Signature over normalized values, so ' PURCHASE '/'₩12,000' and
+      // 'purchase'/12000 are the same event for duplicate detection.
+      // Include time-of-day: same member/type/amount on one day at
+      // different times are distinct events, not duplicates.
+      var timeMatch = String(row.event_at || '').match(/(\d{1,2}):(\d{2})/);
+      var timeKey = timeMatch
+        ? ('0' + timeMatch[1]).slice(-2) + ':' + timeMatch[2]
+        : String(row.event_at || '');
+      var signature = JSON.stringify([String(memberKey), eventType, amount, eventDate, timeKey]);
+      if (state.seenSignatures.has(signature)) return reject('duplicate row');
       state.seenSignatures.add(signature);
 
-      var reg = coRegister(state, day, row.member_key);
-      if (!registrations[row.member_key]) {
-        registrations[row.member_key] = { gif: reg.gif, hash: reg.hash, kind: reg.kind };
+      var reg = coRegister(state, day, memberKey);
+      if (!registrations[memberKey]) {
+        registrations[memberKey] = { gif: reg.gif, hash: reg.hash, kind: reg.kind };
       }
       // transform (reader): receives no plaintext identifiers in output
       conformed.push({
         gif: reg.gif,
         age_band: ageBand(row.birth_date),
         region_coarse: regionCoarse(row.region_detail),
-        event_type: String(row.event_type).trim().toLowerCase(),
+        event_type: eventType,
         amount: amount,
         event_date: eventDate,
         day: day
@@ -474,6 +519,181 @@
     };
   }
 
+  /* ---------- USGS open-data preset ----------
+     Live preset: USGS earthquake feed (all_week.geojson, no key, CORS *).
+     Earthquake locations are NOT personal data; this preset demonstrates
+     the pipeline structure (ingest -> classify -> boundary -> mart) on
+     real, minute-fresh open data. Column policy, per open-data research:
+       event_id          -> tokenize (event_token)
+       place, url        -> delete at the boundary
+       latitude/longitude-> generalize to a 5-degree grid cell
+       exact_time        -> generalize to event_date + hour bucket
+       mag               -> generalize to a magnitude band
+       depth_km          -> generalize to a depth band
+       net/status/type/magType -> keep (normalized category)
+     Source: U.S. Geological Survey (US public domain, credit USGS). */
+  var USGS_HEADERS = ['event_id', 'place', 'exact_time', 'latitude', 'longitude',
+    'depth_km', 'mag', 'magType', 'net', 'status', 'type', 'url'];
+  var MAG_BANDS = ['<1', '1-2', '2-3', '3-4', '4-5', '5+', 'unknown'];
+
+  function usgsRowsFromGeoJSON(data) {
+    if (!data || !Array.isArray(data.features)) {
+      throw new Error('USGS feed is not GeoJSON with a features array');
+    }
+    var rows = data.features.map(function (f) {
+      var p = (f && f.properties) || {};
+      var coords = (f && f.geometry && Array.isArray(f.geometry.coordinates))
+        ? f.geometry.coordinates : [];
+      var t = Number(p.time);
+      return {
+        event_id: f && f.id !== undefined && f.id !== null ? String(f.id) : '',
+        place: p.place === null || p.place === undefined ? '' : String(p.place),
+        exact_time: isFinite(t) && t > 0 ? new Date(t).toISOString() : '',
+        latitude: coords.length > 1 ? coords[1] : '',
+        longitude: coords.length > 0 ? coords[0] : '',
+        depth_km: coords.length > 2 ? coords[2] : '',
+        mag: p.mag === undefined ? null : p.mag,
+        magType: p.magType || '',
+        net: p.net || '',
+        status: p.status || '',
+        type: p.type || '',
+        url: p.url || ''
+      };
+    });
+    return { headers: USGS_HEADERS.slice(), rows: rows };
+  }
+
+  function magBand(mag) {
+    if (mag === null || mag === undefined || mag === '') return 'unknown';
+    var m = Number(mag);
+    if (!isFinite(m)) return 'unknown';
+    if (m < 1) return '<1';
+    if (m < 2) return '1-2';
+    if (m < 3) return '2-3';
+    if (m < 4) return '3-4';
+    if (m < 5) return '4-5';
+    return '5+';
+  }
+  function depthBand(depthKm) {
+    if (depthKm === null || depthKm === undefined || depthKm === '') return 'unknown';
+    var d = Number(depthKm);
+    if (!isFinite(d)) return 'unknown';
+    if (d < 10) return '<10km';
+    if (d < 70) return '10-70km';
+    if (d < 300) return '70-300km';
+    return '300km+';
+  }
+  // 5-degree grid cell, named by its south-west corner (e.g. "35N 120W").
+  function coordGrid(lat, lon) {
+    if (lat === null || lat === undefined || lat === '' ||
+        lon === null || lon === undefined || lon === '') return null;
+    var la = Number(lat), lo = Number(lon);
+    if (!isFinite(la) || !isFinite(lo) || la < -90 || la > 90 || lo < -180 || lo > 180) {
+      return null;
+    }
+    var latCell = Math.floor(la / 5) * 5;
+    var lonCell = Math.floor(lo / 5) * 5;
+    return (latCell >= 0 ? latCell + 'N' : (-latCell) + 'S') + ' ' +
+           (lonCell >= 0 ? lonCell + 'E' : (-lonCell) + 'W');
+  }
+  function usgsEventToken(eventId) {
+    return 'evt_' + sha256Hex('usgs-event:' + eventId).slice(0, 10);
+  }
+
+  function transformUsgsRows(rows) {
+    var conformed = [], rejects = [], seenIds = {};
+    rows.forEach(function (row) {
+      function reject(reason) { rejects.push({ reason: reason, row: row }); }
+      var eventId = String(row.event_id === null || row.event_id === undefined
+        ? '' : row.event_id).trim();
+      if (!eventId) return reject('missing event_id');
+      if (seenIds[eventId]) return reject('duplicate event_id');
+      var when = new Date(row.exact_time);
+      if (isNaN(when.getTime())) return reject('invalid exact_time');
+      var grid = coordGrid(row.latitude, row.longitude);
+      if (!grid) return reject('invalid coordinates');
+      seenIds[eventId] = true;
+      var iso = when.toISOString();
+      // Boundary output: no place, url, precise coordinates, or exact time.
+      conformed.push({
+        event_token: usgsEventToken(eventId),
+        net: String(row.net || 'unknown').trim().toLowerCase() || 'unknown',
+        status: String(row.status || 'unknown').trim().toLowerCase() || 'unknown',
+        mag_type: String(row.magType || 'unknown').trim().toLowerCase() || 'unknown',
+        type: String(row.type || 'unknown').trim().toLowerCase() || 'unknown',
+        mag_band: magBand(row.mag),
+        depth_band: depthBand(row.depth_km),
+        coord_grid: grid,
+        event_date: iso.slice(0, 10),
+        event_hour: iso.slice(11, 13) + ':00'
+      });
+    });
+
+    var cellTotals = {}, byNet = {}, grids = {}, daysSeen = {}, maxCell = 0;
+    conformed.forEach(function (r) {
+      var key = r.mag_band + '|' + r.event_date;
+      cellTotals[key] = (cellTotals[key] || 0) + 1;
+      if (cellTotals[key] > maxCell) maxCell = cellTotals[key];
+      byNet[r.net] = (byNet[r.net] || 0) + 1;
+      grids[r.coord_grid] = true;
+      daysSeen[r.event_date] = true;
+    });
+    var rejectReasons = {};
+    rejects.forEach(function (r) {
+      rejectReasons[r.reason] = (rejectReasons[r.reason] || 0) + 1;
+    });
+    return {
+      conformed: conformed,
+      rejects: rejects,
+      stats: {
+        rawTotal: rows.length,
+        conformedTotal: conformed.length,
+        rejectTotal: rejects.length,
+        rejectReasons: rejectReasons,
+        distinctTokens: conformed.length,
+        coordGrids: Object.keys(grids).length,
+        nets: Object.keys(byNet).length
+      },
+      mart: {
+        days: Object.keys(daysSeen).sort(),
+        bands: MAG_BANDS.filter(function (b) {
+          return conformed.some(function (r) { return r.mag_band === b; });
+        }),
+        cellTotals: cellTotals,
+        maxCell: maxCell,
+        byNet: Object.keys(byNet).sort(function (a, b) {
+          return byNet[b] - byNet[a];
+        }).map(function (net) { return { net: net, count: byNet[net] }; })
+      }
+    };
+  }
+
+  // Dot rendering cap: keep the most recent rows (by date + hour bucket)
+  // so a 1,900-row feed stays at a readable, performant dot count.
+  // Statistics and the mart table always cover every conformed row.
+  function capConformedForDots(conformed, cap) {
+    if (!cap || conformed.length <= cap) {
+      return { display: conformed.slice(), capped: false, total: conformed.length };
+    }
+    var sorted = conformed.slice().sort(function (a, b) {
+      var ka = a.event_date + 'T' + a.event_hour;
+      var kb = b.event_date + 'T' + b.event_hour;
+      return ka < kb ? 1 : (ka > kb ? -1 : 0);
+    });
+    return { display: sorted.slice(0, cap), capped: true, total: conformed.length };
+  }
+
+  /* ---------- Shared presentation helpers ---------- */
+  // One hue per gif, shared by app.js chips and dots.js shapes so the
+  // same pseudonym is the same color everywhere on the page.
+  function gifHue(gif) {
+    var h = 0;
+    var s = String(gif);
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+  var AGE_BANDS = ['10s', '20s', '30s', '40s', '50s', '60s', '70s+'];
+
   /* ---------- Mart aggregates ---------- */
   function martAggregates(conformed) {
     var byAgeRegion = {}, byEvent = {};
@@ -487,15 +707,44 @@
     return { byAgeRegion: byAgeRegion, byEvent: byEvent };
   }
 
+  // Heatmap layout shared by the mart chart (app.js) and the dot
+  // visualization's mart cells (dots.js): same age order, same region
+  // order (by volume), same cell totals.
+  function martLayout(conformed) {
+    var cellTotals = {}, regionTotals = {}, maxCell = 0;
+    conformed.forEach(function (r) {
+      var key = r.age_band + '|' + r.region_coarse;
+      cellTotals[key] = (cellTotals[key] || 0) + 1;
+      if (cellTotals[key] > maxCell) maxCell = cellTotals[key];
+      regionTotals[r.region_coarse] = (regionTotals[r.region_coarse] || 0) + 1;
+    });
+    return {
+      ageBands: AGE_BANDS.filter(function (a) {
+        return conformed.some(function (r) { return r.age_band === a; });
+      }),
+      regions: Object.keys(regionTotals).sort(function (a, b) {
+        return regionTotals[b] - regionTotals[a];
+      }),
+      cellTotals: cellTotals,
+      maxCell: maxCell
+    };
+  }
+
   var api = {
     sha256Hex: sha256Hex, hmacSha256Hex: hmacSha256Hex,
     COLUMNS: COLUMNS, ENTITIES: ENTITIES, PERSONAS: PERSONAS,
-    classifyColumn: classifyColumn, parseDelimited: parseDelimited, parseJSONTables: parseJSONTables,
+    classifyColumn: classifyColumn, dedupeHeaders: dedupeHeaders,
+    parseDelimited: parseDelimited, parseJSONTables: parseJSONTables,
     generateSampleData: generateSampleData, dateOfDay: dateOfDay, BASE_DATE: BASE_DATE,
     ageBand: ageBand, regionCoarse: regionCoarse, parseAmount: parseAmount, parseEventDate: parseEventDate,
     RETURN_WINDOW_DAYS: RETURN_WINDOW_DAYS, saltForDay: saltForDay, dailyHash: dailyHash,
     createState: createState, coRegister: coRegister, processDay: processDay,
-    runPipeline: runPipeline, martAggregates: martAggregates
+    runPipeline: runPipeline, martAggregates: martAggregates,
+    gifHue: gifHue, AGE_BANDS: AGE_BANDS, martLayout: martLayout,
+    USGS_HEADERS: USGS_HEADERS, MAG_BANDS: MAG_BANDS,
+    usgsRowsFromGeoJSON: usgsRowsFromGeoJSON, magBand: magBand,
+    depthBand: depthBand, coordGrid: coordGrid,
+    transformUsgsRows: transformUsgsRows, capConformedForDots: capConformedForDots
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.LayerlineEngine = api;

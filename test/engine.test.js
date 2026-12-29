@@ -131,5 +131,61 @@ check('classifyColumn suggests sensitivity by name pattern (EN/KO)', () => {
   assert.strictEqual(E.classifyColumn('something_else').treatment, 'review');
 });
 
+check('classifyColumn avoids substring false positives', () => {
+  assert.strictEqual(E.classifyColumn('message').treatment, 'review');
+  assert.strictEqual(E.classifyColumn('hotel').treatment, 'review');
+  assert.strictEqual(E.classifyColumn('candidate').treatment, 'review');
+  assert.strictEqual(E.classifyColumn('electricity').treatment, 'review');
+  assert.strictEqual(E.classifyColumn('username').treatment, 'tokenize');
+  assert.strictEqual(E.classifyColumn('age_band').sensitivity, 'quasi');
+  assert.strictEqual(E.classifyColumn('event_date').concept, 'EventTime');
+});
+
+check('duplicate/empty headers do not overwrite columns', () => {
+  const t = E.parseDelimited('a,a,,__proto__\n1,2,3,4');
+  assert.deepStrictEqual(t.headers, ['a', 'a_2', 'col_3', '__proto___col']);
+  assert.strictEqual(t.rows[0].a, '1');
+  assert.strictEqual(t.rows[0].a_2, '2');
+});
+
+check('non-finite amounts and implausible ages are rejected/unknown', () => {
+  assert.strictEqual(E.parseAmount(NaN), null);
+  assert.strictEqual(E.parseAmount(Infinity), null);
+  assert.strictEqual(E.ageBand('2099-01-01'), 'unknown');
+  assert.strictEqual(E.ageBand('1800-01-01'), 'unknown');
+});
+
+check('invalid member_key types and missing event_type are handled', () => {
+  const state = E.createState();
+  const res = E.processDay(state, 0, [
+    { member_key: { id: 1 }, event_type: 'login', amount: 0, event_at: '2026-12-01T09:00' },
+    { member_key: 42, amount: 0, event_at: '2026-12-01T09:00' },
+    { member_key: ' 42 ', event_type: ' ', amount: '0', event_at: '2026/12/01 09:00' }
+  ]);
+  assert.strictEqual(res.rejects.length, 2);
+  assert.strictEqual(res.rejects[0].reason, 'invalid member_key');
+  assert.strictEqual(res.rejects[1].reason, 'duplicate row');
+  assert.strictEqual(res.conformed[0].event_type, 'unknown');
+});
+
+check('gifHue and martLayout are shared and consistent', () => {
+  assert.strictEqual(E.gifHue('gif_12345678'), E.gifHue('gif_12345678'));
+  assert.ok(E.gifHue('gif_12345678') >= 0 && E.gifHue('gif_12345678') < 360);
+  const layout = E.martLayout(result.conformed);
+  const mart = E.martAggregates(result.conformed);
+  assert.deepStrictEqual(layout.cellTotals, mart.byAgeRegion);
+  const cellSum = Object.values(layout.cellTotals).reduce((a, b) => a + b, 0);
+  assert.strictEqual(cellSum, result.stats.conformedTotal);
+  assert.ok(layout.maxCell > 0);
+});
+
+check('parser and classifier edge cases', () => {
+  // Mid-field quote is literal, not a quote opener.
+  assert.deepStrictEqual(E.parseDelimited('a,b\nx"y,z').rows[0], { a: 'x"y', b: 'z' });
+  assert.throws(() => E.parseJSONTables('[1,2,3]'), /no objects/);
+  assert.strictEqual(E.classifyColumn('주민등록번호').treatment, 'delete');
+  assert.strictEqual(E.classifyColumn('계좌번호').sensitivity, 'identifier');
+});
+
 console.log('\nAll ' + passed + ' checks passed.');
 console.log('stats:', JSON.stringify(result.stats));

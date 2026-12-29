@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layerline — Seal the personal data. Serve the mart.</title>
+<meta name="description" content="A pseudonymization boundary for data pipelines: plaintext stays inside, pseudonymized data flows out to the mart.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="brand">Layerline <span class="brand-ko">레이어라인</span></div>
+    <h1>Seal the personal data.<br>Serve the mart.</h1>
+    <p class="lede">Every analytics table that touches personal data becomes a regulated system,
+      so teams stop serving data at all. Layerline draws a boundary instead:
+      plaintext stays inside, pseudonymized data flows out.</p>
+    <p class="lede-ko">개인정보가 닿는 서빙은 보안 요구사항 부담 때문에 막히기 쉽습니다.
+      평문은 좁은 경계 안에 가두고, 밖으로는 가명 데이터만 내보냅니다.</p>
+    <div class="flow" aria-label="How Layerline works: problem, boundary, mart">
+      <div class="flow-step">
+        <span class="flow-k">1 · Problem</span>
+        <b>Personal data blocks serving</b>
+        <span>Every table it touches becomes a regulated system.</span>
+      </div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step boundary">
+        <span class="flow-k">2 · Boundary</span>
+        <b>Plaintext sealed in L1</b>
+        <span>Daily salt rotation, crosswalk, delete · generalize · tokenize.</span>
+      </div>
+      <div class="flow-arrow" aria-hidden="true">→</div>
+      <div class="flow-step">
+        <span class="flow-k">3 · Mart</span>
+        <b>Statistics without plaintext</b>
+        <span>Stable pseudonyms, so time-series analysis still works.</span>
+      </div>
+    </div>
+    <div class="chips" id="stat-chips"></div>
+    <nav class="toc">
+      <a href="#lineage">Lineage &amp; governance</a>
+      <a href="#timeline">14-day timeline</a>
+      <a href="#mart">Mart</a>
+      <a href="#quality">Quality &amp; policy</a>
+      <a href="#ingest">Data ingestion</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="lineage" class="card">
+    <p class="eyebrow">Step 2 · The boundary</p>
+    <h2>Data composition, ontology &amp; governance <span class="ko">데이터 구성 · 온톨로지 · 거버넌스</span></h2>
+    <p class="section-lede">Each column is classified by concept and sensitivity, and carries a policy:
+      delete, generalize, tokenize, or keep. Click a column to inspect it.
+      Direct identifiers stop at the boundary; <code>member_key</code> crosses only as a pseudonym (<code>gif</code>).</p>
+    <div class="legend">
+      <span><i class="dot dot-identifier"></i>Identifier 식별자</span>
+      <span><i class="dot dot-quasi"></i>Quasi-identifier 준식별자</span>
+      <span><i class="dot dot-general"></i>General 일반</span>
+      <span><i class="dot dot-blocked"></i>Blocked at boundary 경계 차단</span>
+    </div>
+    <div class="lineage-grid">
+      <div id="lineage-graph" class="graph-box" role="img"
+           aria-label="Column lineage graph from raw layer through the pseudonymization boundary to the conformed layer"></div>
+      <aside id="policy-panel" class="policy-panel"></aside>
+    </div>
+    <div id="ontology-cards" class="ontology-cards"></div>
+    <p class="note">Terminology, precisely: replacing <code>member_key</code> with a <code>gif</code> is
+      <strong>pseudonymization</strong> (가명처리), not encryption — the pseudonym is stable so time-series
+      analysis still works, and pseudonymized data remains personal data under privacy law.
+      <strong>Encryption</strong> applies inside the boundary: raw data and the crosswalk are
+      encrypted at rest (KMS in production). The goal is a smaller blast radius, not an exemption.</p>
+  </section>
+
+  <section id="timeline" class="card">
+    <p class="eyebrow">Step 2 · Rotating salt</p>
+    <h2>14 days of rotating salt, one stable pseudonym <span class="ko">일별 salt 롤링 · gif 유지</span></h2>
+    <p class="section-lede">The salt rotates every day, so <code>daily_hash = HMAC(salt_D, member_key)</code>
+      changes daily. A crosswalk (<code>daily_hash → gif</code>) bridges yesterday's hash to the same
+      <code>gif</code> — as long as the member returns within the 7-day window.
+      Stay away longer and you are forgotten: a new <code>gif</code> is issued.</p>
+    <div class="scrubber">
+      <button id="play-btn" type="button">▶ Play</button>
+      <input id="day-range" type="range" min="0" max="13" step="1" value="0"
+             aria-label="Day scrubber">
+      <div id="day-label" class="day-label"></div>
+    </div>
+    <div id="day-stats" class="day-stats"></div>
+    <div id="persona-cards" class="persona-cards"></div>
+    <div id="persona-grid" class="persona-grid"></div>
+  </section>
+
+  <section id="mart" class="card">
+    <p class="eyebrow">Step 3 · The mart</p>
+    <h2>The mart, served without plaintext <span class="ko">마트 서빙</span></h2>
+    <p class="section-lede">Analysts query the conformed layer and mart freely — there is no name,
+      phone number, or member key left to leak.</p>
+    <div class="mart-grid">
+      <div>
+        <h3>Daily active pseudonyms (distinct gif)</h3>
+        <div id="chart-daily"></div>
+      </div>
+      <div>
+        <h3>Events by type</h3>
+        <div id="chart-events"></div>
+      </div>
+      <div class="mart-wide">
+        <h3>Events by age band × region (generalized)</h3>
+        <div id="chart-heatmap"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="quality" class="card">
+    <p class="eyebrow">Governance evidence</p>
+    <h2>Quality &amp; policy report <span class="ko">품질 · 정책 리포트</span></h2>
+    <div id="quality-body"></div>
+  </section>
+
+  <section id="ingest" class="card">
+    <p class="eyebrow">Step 1 · Bring data in</p>
+    <h2>Data ingestion automation <span class="ko">데이터 입수 자동화</span></h2>
+    <p class="section-lede">Bring a table from a URL, a paste, or a file. Layerline previews it and
+      proposes a sensitivity classification per column, ready to attach governance policies.
+      The full pipeline demo above runs on the built-in sample schema.</p>
+
+    <div class="ingest-controls">
+      <div class="ingest-block">
+        <label for="ingest-url">Fetch from URL</label>
+        <div class="row">
+          <input id="ingest-url" type="url" placeholder="https://example.com/data.csv  ·  .json  ·  page with tables">
+          <button id="ingest-fetch" type="button">Fetch</button>
+        </div>
+        <p class="hint">HTML pages: tables are extracted as candidates. CSV/JSON URLs are parsed directly.
+          When <code>config.js</code> sets a fetch-proxy endpoint, the fetch runs server-side (Lambda)
+          and CORS does not apply; otherwise the browser fetches directly and cross-origin
+          sites may block it via CORS.</p>
+      </div>
+      <div class="ingest-block">
+        <label for="ingest-paste">Paste CSV / TSV / JSON</label>
+        <textarea id="ingest-paste" rows="5" placeholder="member_key,name,phone,amount"></textarea>
+        <div class="row">
+          <button id="ingest-parse" type="button">Parse paste</button>
+          <button id="ingest-sample" type="button" class="ghost">Load sample CSV</button>
+          <label class="file-label">Upload file
+            <input id="ingest-file" type="file" accept=".csv,.tsv,.json,.txt">
+          </label>
+        </div>
+      </div>
+    </div>
+    <div id="ingest-status" class="ingest-status" aria-live="polite"></div>
+    <div id="ingest-candidates"></div>
+    <div id="ingest-result"><div class="empty-state"><b>No table ingested yet</b>Fetch a URL, paste CSV/TSV/JSON, upload a file, or load the sample CSV — the preview and proposed column classification will appear here.</div></div>
+  </section>
+
+  <footer class="foot">
+    <p>Layerline prototype v0 — local static demo. Salts and gifs are deterministic for reproducibility;
+      production holds keys in KMS/Secrets Manager, issues random UUID gifs, and runs the boundary
+      as Lambda with S3 raw storage and DynamoDB metadata on AWS Amplify.</p>
+  </footer>
+</main>
+
+<script src="config.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

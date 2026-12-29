@@ -49,6 +49,7 @@ POST { "url": "https://example.com/data.csv" }
 - 연결을 검증된 IP로 고정(custom DNS lookup)해 검사와 연결 사이의
   DNS rebinding(TOCTOU)을 막는다. TLS SNI/인증서 검증은 호스트명 기준.
 - 리다이렉트는 최대 3회, 매 홉마다 스킴/포트/호스트/DNS를 재검증한다.
+  리다이렉트 응답 본문은 다운로드하지 않는다. DNS 조회도 전체 8초 제한 안에 든다.
 - 응답 2MiB 제한(초과분은 다운로드 중단 + `truncated`), 전체 8초
   타임아웃, 텍스트 계열 Content-Type만 허용, `User-Agent` 명시,
   `Accept-Encoding: identity`로 압축 해제 폭탄 방지.
@@ -191,11 +192,13 @@ zip -r /tmp/layerline-pseudonymize.zip backend/pseudonymize/index.js engine.js
 ```sh
 cd app
 node --check config.js && node --check app.js && node --check engine.js
+node --check dots.js
 node --check backend/fetch-proxy/index.js
 node --check backend/fetch-proxy/validate.js
 node --check backend/pseudonymize/index.js
 node test/engine.test.js
 node backend/fetch-proxy/fetch-proxy.test.js   # 네트워크 없이 SSRF 정책 검증
+node backend/pseudonymize/pseudonymize.test.js # 골격 경계 로직 검증
 ```
 
 ## 보안 체크리스트 (배포 전)

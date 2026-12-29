@@ -205,17 +205,24 @@ async function processRows(rows, dateStr, masterSecret, store) {
   // TODO(production): cross-request idempotency (same file re-uploaded)
   // needs a persisted signature store or an idempotency key from the caller.
   const kinds = { new: 0, returning: 0, existing: 0 };
+  // Same member repeated in one request: the crosswalk already holds
+  // today's hash after the first row, so repeats are 'existing' without
+  // re-running the 8-hash lookup per row.
+  const memberGifCache = new Map();
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i] || {};
     const reject = (reason) => rejects.push({ index: i, reason });
-    if (row.member_key === '' || row.member_key === null || row.member_key === undefined) {
+    let memberKey = row.member_key;
+    if (typeof memberKey === 'string') memberKey = memberKey.trim();
+    if (memberKey === '' || memberKey === null || memberKey === undefined) {
       reject('missing member_key');
       continue;
     }
-    const signature = [row.member_key, row.event_type, row.amount, row.event_at].join('|');
-    if (seenSignatures.has(signature)) {
-      reject('duplicate row');
+    // Objects/arrays would all hash identically and merge distinct members.
+    if ((typeof memberKey !== 'string' && typeof memberKey !== 'number') ||
+        (typeof memberKey === 'number' && !Number.isFinite(memberKey))) {
+      reject('invalid member_key');
       continue;
     }
     const amount = engine.parseAmount(row.amount);
@@ -228,9 +235,26 @@ async function processRows(rows, dateStr, masterSecret, store) {
       reject('invalid timestamp');
       continue;
     }
+    const eventType = String(row.event_type || '').trim().toLowerCase() || 'unknown';
+    const timeMatch = String(row.event_at || '').match(/(\d{1,2}):(\d{2})/);
+    const timeKey = timeMatch
+      ? ('0' + timeMatch[1]).slice(-2) + ':' + timeMatch[2]
+      : String(row.event_at || '');
+    const signature = JSON.stringify([String(memberKey), eventType, amount, eventDate, timeKey]);
+    if (seenSignatures.has(signature)) {
+      reject('duplicate row');
+      continue;
+    }
     seenSignatures.add(signature);
 
-    const reg = await coRegister(store, dateStr, row.member_key, masterSecret);
+    let reg;
+    const cacheKey = String(memberKey);
+    if (memberGifCache.has(cacheKey)) {
+      reg = { gif: memberGifCache.get(cacheKey), kind: 'existing' };
+    } else {
+      reg = await coRegister(store, dateStr, memberKey, masterSecret);
+      memberGifCache.set(cacheKey, reg.gif);
+    }
     kinds[reg.kind]++;
 
     // transform (reader): name/phone deleted, quasi-identifiers
@@ -241,7 +265,7 @@ async function processRows(rows, dateStr, masterSecret, store) {
       gif: reg.gif,
       age_band: engine.ageBand(row.birth_date),
       region_coarse: engine.regionCoarse(row.region_detail),
-      event_type: String(row.event_type || '').trim().toLowerCase(),
+      event_type: eventType,
       amount,
       event_date: eventDate
     });

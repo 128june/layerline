@@ -33,6 +33,7 @@ frontend:
       - config.js
       - engine.js
       - app.js
+      - dots.js
   cache:
     paths: []
 # No fingerprinted asset names, so browsers must revalidate instead of

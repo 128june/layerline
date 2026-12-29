@@ -36,6 +36,24 @@
         <span>Stable pseudonyms, so time-series analysis still works.</span>
       </div>
     </div>
+    <figure class="dots-figure">
+      <canvas id="dots-canvas" role="img"
+        aria-label="Dot visualization: each dot is one raw event row. Name and phone dots dissolve at the pseudonymization boundary, dots of the same gif gather into shapes, and the shapes settle into the age by region mart heatmap."></canvas>
+      <figcaption>
+        <div class="dots-legend">
+          <span><i class="dot dot-raw"></i>Raw event row 원본 행</span>
+          <span><i class="dot dot-identifier"></i>Name · phone — deleted 이름·전화 삭제</span>
+          <span><i class="dot dot-quasi"></i>Birth · region — generalized 범주화</span>
+          <span><i class="dot dot-gif"></i>gif shape 형체</span>
+          <span><i class="dot dot-mart"></i>Mart cell 마트</span>
+          <button id="dots-toggle" type="button" class="dots-toggle" aria-pressed="true">⏸ Pause</button>
+        </div>
+        <p class="dots-caption" id="dots-caption">367 event dots (1 dot = 1 raw row), each carrying
+          name · phone · birth_date · region dots. 362 cross the boundary as 42 gif shapes and
+          settle into the age × region mart; 5 rejected rows dissolve at the boundary.
+          점 1개 = 원본 행 1개, 이름·전화는 경계에서 사라지고 형체들이 마트가 됩니다.</p>
+      </figcaption>
+    </figure>
     <div class="chips" id="stat-chips"></div>
     <nav class="toc">
       <a href="#lineage">Lineage &amp; governance</a>
@@ -82,7 +100,7 @@
       Stay away longer and you are forgotten: a new <code>gif</code> is issued.</p>
     <div class="scrubber">
       <button id="play-btn" type="button">▶ Play</button>
-      <input id="day-range" type="range" min="0" max="13" step="1" value="0"
+      <input id="day-range" type="range" min="0" max="13" step="1" value="13"
              aria-label="Day scrubber">
       <div id="day-label" class="day-label"></div>
     </div>
@@ -164,5 +182,6 @@
 <script src="config.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
+<script src="dots.js"></script>
 </body>
 </html>

@@ -116,6 +116,9 @@ node backend/fetch-proxy/fetch-proxy.test.js
   metadata, ingestion parsers and column classifier (browser + Node)
 - `app.js` — lineage graph, timeline scrubber, mart charts, quality/policy
   report, ingestion panel
+- `dots.js` — hero dot visualization: one dot per raw row, identifier dots
+  dissolve at the boundary, same-gif dots form shapes, shapes settle into
+  the age × region mart heatmap; cumulative to the scrubber day
 - `config.js` — frontend endpoints (`fetchProxyEndpoint`,
   `pseudonymizeEndpoint`); empty means browser-direct fetch fallback
 - `amplify.yml` — Amplify Hosting static deployment config

@@ -6,6 +6,8 @@
   var rows = E.generateSampleData();
   var result = E.runPipeline(rows);
   var mart = E.martAggregates(result.conformed);
+  // Shared with dots.js so the sample pipeline runs once per page load.
+  window.LayerlineDemo = { rows: rows, result: result, mart: mart };
 
   function esc(s) {
     return String(s === null || s === undefined ? '' : s)
@@ -14,9 +16,7 @@
   }
   function $(id) { return document.getElementById(id); }
   function gifColor(gif) {
-    var h = 0;
-    for (var i = 0; i < gif.length; i++) h = (h * 31 + gif.charCodeAt(i)) % 360;
-    return 'hsl(' + h + ', 62%, 42%)';
+    return 'hsl(' + E.gifHue(gif) + ', 62%, 42%)';
   }
   function badge(sensitivity) {
     return '<span class="badge badge-' + esc(sensitivity) + '">' + esc(sensitivity) + '</span>';
@@ -117,10 +117,20 @@
     parts.push('</svg>');
     $('lineage-graph').innerHTML = parts.join('');
     Array.prototype.forEach.call(document.querySelectorAll('#lineage-graph .node'), function (node) {
-      function pick() { selectColumn(node.getAttribute('data-col')); }
-      node.addEventListener('click', pick);
+      function pick(refocus) {
+        var name = node.getAttribute('data-col');
+        selectColumn(name);
+        if (refocus) {
+          // renderLineage replaced the node; restore keyboard focus to
+          // the equivalent node instead of dropping it to <body>.
+          var next = document.querySelector(
+            '#lineage-graph .node[data-col="' + name + '"]');
+          if (next && next.focus) next.focus();
+        }
+      }
+      node.addEventListener('click', function () { pick(false); });
       node.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); }
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(true); }
       });
     });
   }
@@ -222,9 +232,11 @@
     if (playTimer) {
       clearInterval(playTimer); playTimer = null;
       this.textContent = '▶ Play';
+      this.setAttribute('aria-pressed', 'false');
       return;
     }
     this.textContent = '⏸ Pause';
+    this.setAttribute('aria-pressed', 'true');
     var btn = this;
     if (Number(range.value) >= 13) { range.value = 0; renderDay(0); }
     playTimer = setInterval(function () {
@@ -232,6 +244,7 @@
       if (next > 13) {
         clearInterval(playTimer); playTimer = null;
         btn.textContent = '▶ Play';
+        btn.setAttribute('aria-pressed', 'false');
         return;
       }
       range.value = next;
@@ -260,21 +273,10 @@
       (e.amount ? ' · ₩' + e.amount.toLocaleString('en-US') : '') + '</span></div>';
   }).join('');
 
-  var ageBands = ['10s', '20s', '30s', '40s', '50s', '60s', '70s+']
-    .filter(function (a) {
-      return Object.keys(mart.byAgeRegion).some(function (k) { return k.indexOf(a + '|') === 0; });
-    });
-  var regionTotals = {};
-  Object.keys(mart.byAgeRegion).forEach(function (k) {
-    var region = k.split('|')[1];
-    regionTotals[region] = (regionTotals[region] || 0) + mart.byAgeRegion[k];
-  });
-  var regions = Object.keys(regionTotals).sort(function (a, b) {
-    return regionTotals[b] - regionTotals[a];
-  });
-  var maxCell = Math.max.apply(null, Object.keys(mart.byAgeRegion).map(function (k) {
-    return mart.byAgeRegion[k];
-  }));
+  var layout = E.martLayout(result.conformed);
+  var ageBands = layout.ageBands;
+  var regions = layout.regions;
+  var maxCell = layout.maxCell;
   $('chart-heatmap').innerHTML = '<table class="heat"><tr><th>age \\ region</th>' +
     regions.map(function (r) { return '<th>' + esc(r) + '</th>'; }).join('') + '</tr>' +
     ageBands.map(function (a) {
@@ -354,7 +356,11 @@
       '<div class="preview-scroll">' + previewHtml + '</div></div></div>';
   }
 
+  var MAX_INGEST_CHARS = 2 * 1024 * 1024; // matches fetch-proxy cap
   function parseTextPayload(text, sourceLabel) {
+    if (String(text).length > MAX_INGEST_CHARS) {
+      throw new Error('Input too large (over 2 MiB). Trim the table and retry.');
+    }
     var trimmed = String(text).trim();
     if (!trimmed) throw new Error('Empty input');
     if (trimmed[0] === '{' || trimmed[0] === '[') {
@@ -378,7 +384,7 @@
           .map(function (cell) { return cell.textContent.trim(); });
       }).filter(function (r) { return r.length; });
       if (!grid.length) return null;
-      var headers = grid[0].map(function (h, i) { return h || ('col_' + (i + 1)); });
+      var headers = E.dedupeHeaders(grid[0]);
       var body = grid.slice(1).map(function (r) {
         var obj = {};
         headers.forEach(function (h, i) { obj[h] = r[i] !== undefined ? r[i] : ''; });
@@ -413,13 +419,27 @@
         });
       });
     }
-    return fetch(url).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + res.statusText);
-      var type = (res.headers.get('content-type') || '').toLowerCase();
-      return res.text().then(function (text) {
-        return { text: text, type: type, truncated: false };
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () { controller.abort(); }, 8000) : null;
+    return fetch(url, controller ? { signal: controller.signal } : undefined)
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + res.statusText);
+        var type = (res.headers.get('content-type') || '').toLowerCase();
+        return res.text().then(function (text) {
+          return { text: text, type: type, truncated: false };
+        });
+      })
+      .then(function (payload) {
+        if (timer) clearTimeout(timer);
+        return payload;
+      }, function (err) {
+        if (timer) clearTimeout(timer);
+        if (err && err.name === 'AbortError') {
+          throw new Error('Fetch timed out after 8s');
+        }
+        throw err;
       });
-    });
   }
 
   $('ingest-fetch').addEventListener('click', function () {
@@ -527,9 +547,169 @@
     }
   });
 
+  /* ---------- Live open-data preset: USGS earthquake feed ----------
+     Real rows, fetched in the browser (the feed sends CORS * and needs
+     no key). Earthquake data is not personal data: this preset shows the
+     pipeline structure — ingest, classify, boundary, mart — on live open
+     data. If the fetch fails, an embedded snapshot keeps the demo alive
+     and is badged as such. */
+  var USGS_FEED_URL =
+    'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson';
+  var USGS_DOT_CAP = 800;
+
+  function usgsStatsHtml(transformed, sourceKind, fetchedLabel) {
+    var st = transformed.stats;
+    var mart = transformed.mart;
+    var heat = '<table class="heat"><tr><th>mag \\ day</th>' +
+      mart.days.map(function (d) { return '<th>' + esc(d.slice(5)) + '</th>'; }).join('') +
+      '</tr>' + mart.bands.map(function (band) {
+        return '<tr><th>' + esc(band) + '</th>' + mart.days.map(function (d) {
+          var v = mart.cellTotals[band + '|' + d] || 0;
+          var alpha = v ? (0.12 + 0.75 * v / mart.maxCell).toFixed(2) : 0;
+          return '<td style="background:rgba(11,114,133,' + alpha + ')' +
+            (mart.maxCell && v / mart.maxCell > 0.55 ? ';color:#fff' : '') + '">' +
+            (v || '') + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</table>';
+    var netRows = mart.byNet.slice(0, 8).map(function (n) {
+      return '<tr><td><code>' + esc(n.net) + '</code></td><td>' + n.count + '</td></tr>';
+    }).join('');
+    var conformedPreview = transformed.conformed.slice(0, 5).map(function (r) {
+      return '<tr><td><code>' + esc(r.event_token) + '</code></td><td>' + esc(r.net) +
+        '</td><td>' + esc(r.mag_band) + '</td><td>' + esc(r.coord_grid) +
+        '</td><td>' + esc(r.event_date) + ' ' + esc(r.event_hour) + '</td></tr>';
+    }).join('');
+    var rejectNote = st.rejectTotal
+      ? ' Rejected ' + st.rejectTotal + ' (' + Object.keys(st.rejectReasons).map(
+          function (r) { return esc(r) + ' ×' + st.rejectReasons[r]; }).join(', ') + ').'
+      : ' No rejected rows.';
+    return '<div class="quality-grid" style="margin-top:18px">' +
+      '<div><h3>Boundary result ' +
+      (sourceKind === 'snapshot'
+        ? '<span class="badge badge-snapshot">오프라인 스냅샷</span>'
+        : '<span class="badge badge-live">실시간 피드</span>') + '</h3>' +
+      '<div class="usgs-stats">' +
+      '<span class="day-stat">Raw rows <b>' + st.rawTotal + '</b></span>' +
+      '<span class="day-stat">Conformed <b>' + st.conformedTotal + '</b></span>' +
+      '<span class="day-stat">Rejected <b>' + st.rejectTotal + '</b></span>' +
+      '<span class="day-stat">5° grid cells <b>' + st.coordGrids + '</b></span>' +
+      '<span class="day-stat">Networks (net) <b>' + st.nets + '</b></span></div>' +
+      '<p class="hint"><code>event_id</code> tokenized, <code>place</code> · <code>url</code> ' +
+      'deleted at the boundary, coordinates generalized to a 5° grid, exact time to ' +
+      'day + hour, <code>mag</code> to a band.' + rejectNote + '</p>' +
+      '<p class="hint">지진 데이터는 개인정보가 아닙니다. 이 프리셋은 실제 오픈데이터로 ' +
+      '파이프라인 구조를 시연합니다. Source: U.S. Geological Survey (USGS), ' +
+      'US public domain · ' + esc(fetchedLabel) + '</p></div>' +
+      '<div><h3>Mart: magnitude band × day (all conformed rows)</h3>' +
+      '<div class="preview-scroll">' + heat + '</div></div>' +
+      '<div><h3>Conformed preview (no place / url / precise coords)</h3>' +
+      '<div class="preview-scroll"><table class="preview">' +
+      '<tr><th>event_token</th><th>net</th><th>mag_band</th><th>coord_grid</th><th>day + hour</th></tr>' +
+      conformedPreview + '</table></div>' +
+      '<h3 style="margin-top:14px">Rows by reporting network (top 8)</h3>' +
+      '<table class="plain"><tr><th>net</th><th>Rows</th></tr>' + netRows + '</table></div>' +
+      '</div>';
+  }
+
+  function renderUsgsRows(rows, sourceKind, fetchedLabel) {
+    showTable(E.USGS_HEADERS, rows,
+      sourceKind === 'snapshot' ? 'USGS snapshot (offline fallback)' : 'USGS live feed');
+    var transformed = E.transformUsgsRows(rows);
+    resultBox.insertAdjacentHTML('beforeend',
+      usgsStatsHtml(transformed, sourceKind, fetchedLabel));
+    var capped = E.capConformedForDots(transformed.conformed, USGS_DOT_CAP);
+    if (window.LayerlineDots && window.LayerlineDots.setUsgsScene) {
+      window.LayerlineDots.setUsgsScene(capped.display, {
+        sourceKind: sourceKind,
+        fetchedLabel: fetchedLabel,
+        capped: capped.capped,
+        total: capped.total
+      });
+    }
+    $('ingest-restore-sample').hidden = false;
+    return transformed;
+  }
+
+  function snapshotRows() {
+    var snap = window.LAYERLINE_USGS_SNAPSHOT;
+    if (!snap || !Array.isArray(snap.rows) || !snap.rows.length) return null;
+    return {
+      fetchedUtc: snap.fetchedUtc || '',
+      rows: snap.rows.map(function (arr) {
+        var obj = {};
+        snap.headers.forEach(function (h, i) { obj[h] = arr[i]; });
+        return obj;
+      })
+    };
+  }
+
+  $('ingest-usgs').addEventListener('click', function () {
+    var btn = $('ingest-usgs');
+    btn.disabled = true;
+    btn.textContent = '입수 중… Fetching…';
+    function restoreBtn() {
+      btn.disabled = false;
+      btn.textContent = '지금 입수: USGS 지진 피드';
+    }
+    setStatus('<div class="ok">Fetching the live USGS feed (last 7 days) …</div>');
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () { controller.abort(); }, 12000) : null;
+    fetch(USGS_FEED_URL, controller ? { signal: controller.signal } : undefined)
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + res.statusText);
+        return res.json();
+      })
+      .then(function (data) {
+        if (timer) clearTimeout(timer);
+        var parsed = E.usgsRowsFromGeoJSON(data);
+        if (!parsed.rows.length) throw new Error('Feed returned no events');
+        var fetchedLabel = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+        var transformed = renderUsgsRows(parsed.rows, 'live', fetchedLabel);
+        setStatus('<div class="ok"><span class="badge badge-live">실시간 피드</span> ' +
+          'Ingested ' + transformed.stats.rawTotal + ' live USGS rows (' +
+          esc(fetchedLabel) + '). The dot scene above now runs on this data; ' +
+          'scroll up to watch place · url dissolve at the boundary.</div>');
+        restoreBtn();
+      })
+      .catch(function (err) {
+        if (timer) clearTimeout(timer);
+        var snap = snapshotRows();
+        if (snap) {
+          var label = 'snapshot fetched ' +
+            String(snap.fetchedUtc).slice(0, 16).replace('T', ' ') + ' UTC';
+          var transformed = renderUsgsRows(snap.rows, 'snapshot', label);
+          setStatus('<div class="err"><b>Live fetch failed</b> (' + esc(err.message) +
+            '). Showing the embedded <span class="badge badge-snapshot">오프라인 스냅샷</span> ' +
+            'instead: ' + transformed.stats.rawTotal + ' rows, ' + esc(label) +
+            '. Press the preset button again to retry the live feed.</div>');
+        } else {
+          setStatus('<div class="err"><b>USGS fetch failed:</b> ' + esc(err.message) +
+            '<br>No offline snapshot is available in this build. Check the network ' +
+            'and press the preset button again to retry.</div>');
+        }
+        restoreBtn();
+      });
+  });
+
+  $('ingest-restore-sample').addEventListener('click', function () {
+    if (window.LayerlineDots && window.LayerlineDots.setSampleScene) {
+      window.LayerlineDots.setSampleScene();
+    }
+    this.hidden = true;
+    setStatus('<div class="ok">Dot scene restored to the built-in sample ' +
+      '(14-day member events). The USGS classification and mart above remain ' +
+      'as the last ingestion result.</div>');
+  });
+
   $('ingest-file').addEventListener('change', function () {
     var file = this.files && this.files[0];
     if (!file) return;
+    if (file.size > MAX_INGEST_CHARS) {
+      setStatus('<div class="err"><b>File too large:</b> over 2 MiB. ' +
+        'Trim the table and retry.</div>');
+      return;
+    }
     file.text().then(function (text) {
       parseTextPayload(text, 'File ' + file.name);
       setStatus('<div class="ok">Parsed file ' + esc(file.name) + '.</div>');

@@ -77,7 +77,7 @@ check('public IPv4 addresses are allowed, range boundaries respected', () => {
 
 check('IPv6 loopback / link-local / unique-local / mapped-v4 are blocked', () => {
   const blocked = ['::1', '::', 'fe80::1', 'febf::1', 'fc00::1', 'fd12:3456::1',
-                   'ff02::1', '2001:db8::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1',
+                   'ff02::1', '2001:db8::1', 'fec0::1', '2001::1', '2001:2::1', '2001:20::1', '5f00::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1',
                    '::ffff:169.254.169.254', '64:ff9b::a9fe:a9fe', '2002:7f00:1::1'];
   for (const ip of blocked) assert.strictEqual(V.isBlockedIp(ip), true, ip);
   throwsCode(() => V.parseAndValidateUrl('http://[::1]/'), 'BLOCKED_ADDRESS');
@@ -152,6 +152,11 @@ check('only text-ish content types are proxied', () => {
     });
     assert.strictEqual(res.statusCode, 403);
     assert.strictEqual(JSON.parse(res.body).code, 'BLOCKED_ADDRESS');
+  });
+
+  await checkAsync('handler tolerates a null event', async () => {
+    const res = await handler(null);
+    assert.strictEqual(res.statusCode, 405);
   });
 
   await checkAsync('handler rejects bad scheme / bad JSON / wrong method', async () => {

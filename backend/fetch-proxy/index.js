@@ -91,16 +91,33 @@ function parseRequestBody(event) {
 }
 
 // Resolve + validate, returning the pinned address list for the connect.
-async function resolvePublicAddresses(url) {
+async function resolvePublicAddresses(url, deadline) {
   const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
   if (net.isIP(host)) {
     return assertPublicAddresses([{ address: host, family: net.isIP(host) }], host);
   }
+  // DNS counts against the same overall deadline as the HTTP fetch;
+  // a hanging resolver must not hold the Lambda past its budget.
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new ValidationError('TIMEOUT', 'fetch timed out', 504);
+  let timer = null;
   let addresses;
   try {
-    addresses = await dns.lookup(host, { all: true, verbatim: true });
+    addresses = await Promise.race([
+      dns.lookup(host, { all: true, verbatim: true }),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new ValidationError('TIMEOUT', 'DNS lookup timed out', 504)),
+          remaining
+        );
+        if (timer.unref) timer.unref();
+      })
+    ]);
   } catch (e) {
+    if (e instanceof ValidationError) throw e;
     throw new ValidationError('DNS_FAILED', 'could not resolve hostname ' + host, 502);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   return assertPublicAddresses(addresses, host);
 }
@@ -134,6 +151,13 @@ function fetchOnce(url, addresses, deadline, maxBytes) {
       options.servername = url.hostname; // SNI + cert validation vs hostname
     }
     const req = transport.request(url, options, (res) => {
+      if (REDIRECT_STATUSES.has(res.statusCode)) {
+        // Redirect bodies are never used; don't download them.
+        res.destroy();
+        resolve({ status: res.statusCode, headers: res.headers,
+                  buffer: Buffer.alloc(0), truncated: false });
+        return;
+      }
       const chunks = [];
       let received = 0;
       let truncated = false;
@@ -183,7 +207,7 @@ async function fetchWithRedirects(initialUrl, maxBytes) {
   const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
   let url = initialUrl;
   for (let redirectCount = 0; ; redirectCount++) {
-    const addresses = await resolvePublicAddresses(url);
+    const addresses = await resolvePublicAddresses(url, deadline);
     const result = await fetchOnce(url, addresses, deadline, maxBytes);
     if (REDIRECT_STATUSES.has(result.status)) {
       // Full re-validation (scheme/port/host) here, DNS re-check next loop.
@@ -216,7 +240,7 @@ exports.handler = async (event) => {
     return jsonResponse(405, { error: 'method not allowed; use POST', code: 'METHOD_NOT_ALLOWED' });
   }
   try {
-    const payload = parseRequestBody(event);
+    const payload = parseRequestBody(event || {});
     const url = parseAndValidateUrl(payload && payload.url);
     const maxBytes = resolveMaxResponseBytes(process.env.FETCH_MAX_BYTES);
     // Log hostname only: full URLs may carry tokens in the query string.

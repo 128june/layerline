@@ -175,6 +175,12 @@ function isBlockedIpv6(ip) {
     return isBlockedIpv4(v4);
   }
   if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
+  if (g[0] === 0x2001 && g[1] === 0x0000) return true; // 2001::/32 Teredo (embeds v4)
+  if (g[0] === 0x2001 && g[1] === 0x0002) return true; // 2001:2::/48 benchmarking
+  if (g[0] === 0x2001 && (g[1] & 0xfff0) === 0x0010) return true; // 2001:10::/28 ORCHID
+  if (g[0] === 0x2001 && (g[1] & 0xfff0) === 0x0020) return true; // 2001:20::/28 ORCHIDv2
+  if (g[0] === 0x5f00) return true; // 5f00::/16 SRv6 SIDs
   if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
   if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32 documentation

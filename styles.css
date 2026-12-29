@@ -240,3 +240,57 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
   * { transition: none !important; animation: none !important; }
 }
 button:disabled { opacity: .55; cursor: wait; }
+
+/* Step navigation + hash-routed pages: Overview / 1 Ingest / 2 Process / 3 Serve */
+.topnav { position: sticky; top: 0; z-index: 50; background: #0b2530;
+  box-shadow: 0 1px 6px rgba(11,37,48,.35); }
+.topnav-inner { display: flex; align-items: center; gap: 18px; min-height: 52px; }
+.topnav-brand { color: #fff; font-weight: 700; letter-spacing: .12em;
+  text-transform: uppercase; font-size: 14px; text-decoration: none; white-space: nowrap; }
+.topnav-links { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+.topnav-links a { color: #cdeef5; text-decoration: none; font-size: 14px;
+  padding: 7px 12px; border-radius: 999px; white-space: nowrap; }
+.topnav-links a b { display: inline-block; width: 18px; height: 18px; line-height: 18px;
+  text-align: center; border-radius: 50%; background: rgba(255,255,255,.18);
+  font-size: 12px; margin-right: 2px; }
+.topnav-links a:hover { background: rgba(255,255,255,.12); }
+.topnav-links a.active { background: #fff; color: #0b2530; font-weight: 700; }
+.topnav-links a.active b { background: var(--accent); color: #fff; }
+.topnav-links a .ko { opacity: .75; font-size: 12.5px; }
+.topnav a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.page[hidden] { display: none; }
+section.card { scroll-margin-top: 68px; }
+body[data-route="overview"] main.wrap { padding-top: 4px; }
+
+/* Overview step entry cards */
+.overview-steps { padding-top: 26px; padding-bottom: 8px; }
+.step-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.step-card { display: block; background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 20px 22px; text-decoration: none; color: var(--ink);
+  box-shadow: 0 1px 3px rgba(16,32,43,.05); }
+.step-card:hover { border-color: var(--accent); }
+.step-card .step-k { display: block; font-size: 12px; font-weight: 700;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+.step-card b { display: block; font-size: 19px; margin-bottom: 6px; }
+.step-card span { display: block; color: var(--muted); font-size: 14px; }
+.step-card .step-go { color: var(--accent); font-weight: 700; margin-top: 12px; font-size: 14px; }
+.step-next { text-align: right; margin: 2px 0 22px; }
+.step-next a { display: inline-block; background: var(--accent); color: #fff;
+  text-decoration: none; font-weight: 600; font-size: 14.5px;
+  padding: 11px 18px; border-radius: 10px; }
+.step-next a:hover { filter: brightness(1.1); }
+.run-next { margin-top: 14px; }
+.dots-card .dots-figure { background: #0b2530; margin: 4px 0 2px; }
+
+@media (max-width: 820px) {
+  .step-cards { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .topnav-inner { gap: 8px; }
+  .topnav-brand { display: none; }
+  .topnav-links { margin-left: 0; width: 100%; justify-content: space-between; }
+  .topnav-links a { padding: 7px 9px; font-size: 13px; }
+  .topnav-links a .ko { display: none; }
+  .step-next { text-align: stretch; }
+  .step-next a { display: block; text-align: center; }
+}

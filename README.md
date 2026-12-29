@@ -90,6 +90,25 @@ Around the pipeline:
   data — the preset demonstrates the pipeline structure on live open data.
   Data: U.S. Geological Survey (USGS), US public domain.
 
+## Pages
+
+The static site is split into hash-routed views that follow the pipeline —
+deep-linkable (`#ingest`, `#process`, `#serve`), back-button friendly, and
+state-preserving (an ingestion result, the scrubber day, and the USGS dot
+scene survive page switches; legacy section hashes like `#lineage` or
+`#quality` still resolve to the owning page):
+
+- **Overview** (`#overview`) — the problem, the boundary, the mart, the key
+  numbers, and entry cards into each step.
+- **Step 1 · Ingest** (`#ingest`) — URL / paste / file / sample CSV / live
+  USGS preset, proposed column classification, subject-key selection, and
+  the boundary run with its conformed result.
+- **Step 2 · Process** (`#process`) — the dot visualization (rows → boundary
+  → gif shapes → mart), lineage graph with policy panel, ontology &
+  governance, and the 14-day rotating-salt scrubber with crosswalk stats.
+- **Step 3 · Serve** (`#serve`) — mart charts and heatmap, quality & policy
+  report, and the blast-radius table.
+
 ## Design decisions
 
 | Decision | Why |
@@ -153,8 +172,8 @@ node backend/pseudonymize/pseudonymize.test.js
 - `index.html`, `styles.css` — page and styling
 - `engine.js` — sample data, pseudonymization engine, ontology/governance
   metadata, ingestion parsers and column classifier (browser + Node)
-- `app.js` — lineage graph, timeline scrubber, mart charts, quality/policy
-  report, ingestion panel
+- `app.js` — hash router (Overview / Ingest / Process / Serve), lineage
+  graph, timeline scrubber, mart charts, quality/policy report, ingestion panel
 - `dots.js` — hero dot visualization: one dot per raw row, identifier dots
   dissolve at the boundary, same-gif dots form shapes, shapes settle into
   the age × region mart heatmap; cumulative to the scrubber day. The USGS

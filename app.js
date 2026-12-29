@@ -467,7 +467,9 @@
           '<p class="hint">First ' + Math.min(8, run.conformed.length) +
           ' conformed rows. Plaintext subject-key values never appear here — ' +
           'only tokens.</p>'
-        : '<p class="hint">No conformed rows.</p>');
+        : '<p class="hint">No conformed rows.</p>') +
+      '<p class="step-next run-next"><a href="#process">Next: Step 2 · Process — ' +
+      'see how the boundary, lineage and crosswalk work →</a></p>';
   }
 
   var MAX_INGEST_CHARS = 2 * 1024 * 1024; // matches fetch-proxy cap
@@ -784,8 +786,9 @@
         var transformed = renderUsgsRows(parsed.rows, 'live', fetchedLabel);
         setStatus('<div class="ok"><span class="badge badge-live">실시간 피드</span> ' +
           'Ingested ' + transformed.stats.rawTotal + ' live USGS rows (' +
-          esc(fetchedLabel) + '). The dot scene above now runs on this data; ' +
-          'scroll up to watch place · url dissolve at the boundary.</div>');
+          esc(fetchedLabel) + '). The dot scene in ' +
+          '<a href="#process">Step 2 · Process</a> now runs on this data — ' +
+          'watch place · url dissolve at the boundary.</div>');
         restoreBtn();
       })
       .catch(function (err) {
@@ -814,7 +817,7 @@
     }
     this.hidden = true;
     setStatus('<div class="ok">Dot scene restored to the built-in sample ' +
-      '(14-day member events). The USGS classification and mart above remain ' +
+      '(14-day member events). The USGS classification and mart below remain ' +
       'as the last ingestion result.</div>');
   });
 
@@ -833,4 +836,58 @@
       setStatus('<div class="err"><b>File parse failed:</b> ' + esc(err.message) + '</div>');
     });
   });
+
+  /* ---------- Hash routing: Overview / 1 Ingest / 2 Process / 3 Serve ----
+     One static page, four views. State (ingestion result, scrubber day,
+     USGS scene) lives in the DOM and survives page switches because
+     views are only hidden, never re-rendered. Legacy section hashes
+     (#lineage, #timeline, #mart, #quality) still resolve: they open the
+     owning page and scroll to the section. */
+  var ROUTES = { overview: 'Overview', ingest: 'Step 1 · Ingest',
+    process: 'Step 2 · Process', serve: 'Step 3 · Serve' };
+  var SECTION_PAGE = { lineage: 'process', timeline: 'process', dots: 'process',
+    mart: 'serve', quality: 'serve', ingest: 'ingest' };
+  var currentRoute = null;
+
+  function routeFromHash() {
+    var h = String(window.location.hash || '').replace(/^#/, '');
+    if (ROUTES[h]) return { page: h, section: null };
+    if (SECTION_PAGE[h]) return { page: SECTION_PAGE[h], section: h };
+    return { page: 'overview', section: null };
+  }
+
+  function applyRoute(scroll) {
+    var route = routeFromHash();
+    currentRoute = route.page;
+    Array.prototype.forEach.call(document.querySelectorAll('.page'), function (el) {
+      el.hidden = el.getAttribute('data-page') !== route.page;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (a) {
+      var active = a.getAttribute('data-nav') === route.page;
+      if (active) { a.classList.add('active'); a.setAttribute('aria-current', 'page'); }
+      else { a.classList.remove('active'); a.removeAttribute('aria-current'); }
+    });
+    if (document.body) document.body.setAttribute('data-route', route.page);
+    document.title = route.page === 'overview'
+      ? 'Layerline — Seal the personal data. Serve the mart.'
+      : ROUTES[route.page] + ' · Layerline';
+    if (scroll) {
+      var target = route.section && document.getElementById(route.section);
+      if (target && target.scrollIntoView) target.scrollIntoView();
+      else if (window.scrollTo) window.scrollTo(0, 0);
+    }
+    return route.page;
+  }
+
+  if (window.addEventListener) {
+    window.addEventListener('hashchange', function () { applyRoute(true); });
+  }
+  applyRoute(false);
+  // Deep link to a section: scroll once layout exists.
+  if (routeFromHash().section) applyRoute(true);
+
+  window.LayerlineRouter = {
+    current: function () { return currentRoute; },
+    apply: applyRoute
+  };
 })();

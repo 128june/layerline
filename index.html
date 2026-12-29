@@ -8,6 +8,19 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<nav class="topnav" aria-label="Layerline steps">
+  <div class="wrap topnav-inner">
+    <a class="topnav-brand" href="#overview">Layerline</a>
+    <div class="topnav-links">
+      <a href="#overview" data-nav="overview">Overview <span class="ko">개요</span></a>
+      <a href="#ingest" data-nav="ingest"><b>1</b> Ingest <span class="ko">입수</span></a>
+      <a href="#process" data-nav="process"><b>2</b> Process <span class="ko">가공</span></a>
+      <a href="#serve" data-nav="serve"><b>3</b> Serve <span class="ko">서빙</span></a>
+    </div>
+  </div>
+</nav>
+
+<div class="page" data-page="overview" id="page-overview">
 <header class="hero">
   <div class="wrap">
     <div class="brand">Layerline <span class="brand-ko">레이어라인</span></div>
@@ -36,117 +49,47 @@
         <span>Stable pseudonyms, so time-series analysis still works.</span>
       </div>
     </div>
-    <figure class="dots-figure">
-      <canvas id="dots-canvas" role="img"
-        aria-label="Dot visualization: each dot is one raw event row. Name and phone dots dissolve at the pseudonymization boundary, dots of the same gif gather into shapes, and the shapes settle into the age by region mart heatmap."></canvas>
-      <figcaption>
-        <div class="dots-legend">
-          <span><i class="dot dot-raw"></i><span id="legend-raw">Raw event row 원본 행</span></span>
-          <span><i class="dot dot-identifier"></i><span id="legend-id">Name · phone — deleted 이름·전화 삭제</span></span>
-          <span><i class="dot dot-quasi"></i><span id="legend-quasi">Birth · region — generalized 범주화</span></span>
-          <span><i class="dot dot-gif"></i><span id="legend-gif">gif shape 형체</span></span>
-          <span><i class="dot dot-mart"></i><span id="legend-mart">Mart cell 마트</span></span>
-          <button id="dots-toggle" type="button" class="dots-toggle" aria-pressed="true">⏸ Pause</button>
-        </div>
-        <p class="dots-caption" id="dots-caption">367 event dots (1 dot = 1 raw row), each carrying
-          name · phone · birth_date · region dots. 362 cross the boundary as 42 gif shapes and
-          settle into the age × region mart; 5 rejected rows dissolve at the boundary.
-          점 1개 = 원본 행 1개, 이름·전화는 경계에서 사라지고 형체들이 마트가 됩니다.</p>
-      </figcaption>
-    </figure>
     <div class="chips" id="stat-chips"></div>
-    <nav class="toc">
-      <a href="#lineage">Lineage &amp; governance</a>
-      <a href="#timeline">14-day timeline</a>
-      <a href="#mart">Mart</a>
-      <a href="#quality">Quality &amp; policy</a>
-      <a href="#ingest">Data ingestion</a>
-    </nav>
   </div>
 </header>
+  <div class="wrap overview-steps">
+    <div class="step-cards">
+      <a class="step-card" href="#ingest">
+        <span class="step-k">Step 1 · Ingest 입수</span>
+        <b>Bring a table in</b>
+        <span>URL, paste, file, sample CSV, or the live USGS feed. Columns are
+          auto-classified and you pick the subject key — any identifier column.</span>
+        <span class="step-go">Start with ingestion →</span>
+      </a>
+      <a class="step-card" href="#process">
+        <span class="step-k">Step 2 · Process 가공</span>
+        <b>Cross the boundary</b>
+        <span>Watch 367 raw rows become 42 gif shapes: identifiers dissolve,
+          quasi-identifiers generalize, daily salt rotates, the crosswalk
+          bridges — and absence longer than 7 days is forgotten.</span>
+        <span class="step-go">See the boundary →</span>
+      </a>
+      <a class="step-card" href="#serve">
+        <span class="step-k">Step 3 · Serve 서빙</span>
+        <b>Query the mart</b>
+        <span>Daily active pseudonyms, events by type, age band × region —
+          served with zero plaintext identifier columns, plus the quality
+          &amp; policy report and blast-radius table.</span>
+        <span class="step-go">Open the mart →</span>
+      </a>
+    </div>
+  </div>
+</div>
 
 <main class="wrap">
-  <section id="lineage" class="card">
-    <p class="eyebrow">Step 2 · The boundary</p>
-    <h2>Data composition, ontology &amp; governance <span class="ko">데이터 구성 · 온톨로지 · 거버넌스</span></h2>
-    <p class="section-lede">Each column is classified by concept and sensitivity, and carries a policy:
-      delete, generalize, tokenize, or keep. Click a column to inspect it.
-      Direct identifiers stop at the boundary. The tokenized column is a policy-chosen
-      <strong>subject key</strong> — any identifier column, or a combination of columns.
-      In this sample schema it is <code>member_key</code>, crossing only as a pseudonym (<code>gif</code>).</p>
-    <div class="legend">
-      <span><i class="dot dot-identifier"></i>Identifier 식별자</span>
-      <span><i class="dot dot-quasi"></i>Quasi-identifier 준식별자</span>
-      <span><i class="dot dot-general"></i>General 일반</span>
-      <span><i class="dot dot-blocked"></i>Blocked at boundary 경계 차단</span>
-    </div>
-    <div class="lineage-grid">
-      <div id="lineage-graph" class="graph-box" role="group"
-           aria-label="Column lineage graph from raw layer through the pseudonymization boundary to the conformed layer"></div>
-      <aside id="policy-panel" class="policy-panel"></aside>
-    </div>
-    <div id="ontology-cards" class="ontology-cards"></div>
-    <p class="note">Terminology, precisely: replacing the subject key (here <code>member_key</code>) with a <code>gif</code> is
-      <strong>pseudonymization</strong> (가명처리), not encryption — the pseudonym is stable so time-series
-      analysis still works, and pseudonymized data remains personal data under privacy law.
-      <strong>Encryption</strong> applies inside the boundary: raw data and the crosswalk are
-      encrypted at rest (KMS in production). The goal is a smaller blast radius, not an exemption.</p>
-  </section>
-
-  <section id="timeline" class="card">
-    <p class="eyebrow">Step 2 · Rotating salt</p>
-    <h2>14 days of rotating salt, one stable pseudonym <span class="ko">일별 salt 롤링 · gif 유지</span></h2>
-    <p class="section-lede">The salt rotates every day, so
-      <code>daily_hash = HMAC(salt_D, subject_key)</code> changes daily — here the subject key
-      is <code>member_key</code>, but any identifier column can play that role, each with its
-      own crosswalk namespace. The crosswalk (<code>daily_hash → gif</code>) bridges yesterday's
-      hash to the same <code>gif</code> — as long as the subject returns within the 7-day window.
-      Stay away longer and you are forgotten: a new <code>gif</code> is issued.</p>
-    <div class="scrubber">
-      <button id="play-btn" type="button" aria-pressed="false">▶ Play</button>
-      <input id="day-range" type="range" min="0" max="13" step="1" value="13"
-             aria-label="Day scrubber">
-      <div id="day-label" class="day-label"></div>
-    </div>
-    <div id="day-stats" class="day-stats"></div>
-    <div id="persona-cards" class="persona-cards"></div>
-    <div id="persona-grid" class="persona-grid"></div>
-  </section>
-
-  <section id="mart" class="card">
-    <p class="eyebrow">Step 3 · The mart</p>
-    <h2>The mart, served without plaintext <span class="ko">마트 서빙</span></h2>
-    <p class="section-lede">Analysts query the conformed layer and mart freely — there is no name,
-      phone number, or plaintext subject key left to leak.</p>
-    <div class="mart-grid">
-      <div>
-        <h3>Daily active pseudonyms (distinct gif)</h3>
-        <div id="chart-daily"></div>
-      </div>
-      <div>
-        <h3>Events by type</h3>
-        <div id="chart-events"></div>
-      </div>
-      <div class="mart-wide">
-        <h3>Events by age band × region (generalized)</h3>
-        <div id="chart-heatmap"></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="quality" class="card">
-    <p class="eyebrow">Governance evidence</p>
-    <h2>Quality &amp; policy report <span class="ko">품질 · 정책 리포트</span></h2>
-    <div id="quality-body"></div>
-  </section>
-
+<div class="page" data-page="ingest" id="page-ingest" hidden>
   <section id="ingest" class="card">
     <p class="eyebrow">Step 1 · Bring data in</p>
     <h2>Data ingestion automation <span class="ko">데이터 입수 자동화</span></h2>
     <p class="section-lede">Bring a table from a URL, a paste, or a file. Layerline previews it,
       proposes a sensitivity classification per column, and lets you pick the subject key —
       any identifier column, or several combined — then runs the table through the same
-      boundary as the sample above: delete, generalize, tokenize, hold-for-review.</p>
+      boundary shown in Step 2 (Process): delete, generalize, tokenize, hold-for-review.</p>
 
     <div class="preset-block">
       <div class="preset-text">
@@ -194,6 +137,119 @@
     <div id="ingest-candidates"></div>
     <div id="ingest-result"><div class="empty-state"><b>No table ingested yet</b>Fetch a URL, paste CSV/TSV/JSON, upload a file, or load the sample CSV — the preview and proposed column classification will appear here.</div></div>
   </section>
+
+  <p class="step-next"><a href="#process">Next: Step 2 · Process — watch rows cross the boundary →</a></p>
+</div>
+
+<div class="page" data-page="process" id="page-process" hidden>
+  <section id="dots" class="card dots-card">
+    <p class="eyebrow">Step 2 · The boundary, visualized</p>
+    <h2>Rows become shapes, shapes become the mart <span class="ko">점 시각화</span></h2>
+    <p class="section-lede">One dot is one raw event row, carrying its identifier and
+      quasi-identifier satellites. At the boundary, name · phone dissolve and
+      birth · region fold into bands; what crosses gathers into gif shapes and
+      settles into the mart. Ingest the USGS preset in Step 1 and this scene
+      replays on live open data.</p>
+    <figure class="dots-figure">
+      <canvas id="dots-canvas" role="img"
+        aria-label="Dot visualization: each dot is one raw event row. Name and phone dots dissolve at the pseudonymization boundary, dots of the same gif gather into shapes, and the shapes settle into the age by region mart heatmap."></canvas>
+      <figcaption>
+        <div class="dots-legend">
+          <span><i class="dot dot-raw"></i><span id="legend-raw">Raw event row 원본 행</span></span>
+          <span><i class="dot dot-identifier"></i><span id="legend-id">Name · phone — deleted 이름·전화 삭제</span></span>
+          <span><i class="dot dot-quasi"></i><span id="legend-quasi">Birth · region — generalized 범주화</span></span>
+          <span><i class="dot dot-gif"></i><span id="legend-gif">gif shape 형체</span></span>
+          <span><i class="dot dot-mart"></i><span id="legend-mart">Mart cell 마트</span></span>
+          <button id="dots-toggle" type="button" class="dots-toggle" aria-pressed="true">⏸ Pause</button>
+        </div>
+        <p class="dots-caption" id="dots-caption">367 event dots (1 dot = 1 raw row), each carrying
+          name · phone · birth_date · region dots. 362 cross the boundary as 42 gif shapes and
+          settle into the age × region mart; 5 rejected rows dissolve at the boundary.
+          점 1개 = 원본 행 1개, 이름·전화는 경계에서 사라지고 형체들이 마트가 됩니다.</p>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section id="lineage" class="card">
+    <p class="eyebrow">Step 2 · The boundary</p>
+    <h2>Data composition, ontology &amp; governance <span class="ko">데이터 구성 · 온톨로지 · 거버넌스</span></h2>
+    <p class="section-lede">Each column is classified by concept and sensitivity, and carries a policy:
+      delete, generalize, tokenize, or keep. Click a column to inspect it.
+      Direct identifiers stop at the boundary. The tokenized column is a policy-chosen
+      <strong>subject key</strong> — any identifier column, or a combination of columns.
+      In this sample schema it is <code>member_key</code>, crossing only as a pseudonym (<code>gif</code>).</p>
+    <div class="legend">
+      <span><i class="dot dot-identifier"></i>Identifier 식별자</span>
+      <span><i class="dot dot-quasi"></i>Quasi-identifier 준식별자</span>
+      <span><i class="dot dot-general"></i>General 일반</span>
+      <span><i class="dot dot-blocked"></i>Blocked at boundary 경계 차단</span>
+    </div>
+    <div class="lineage-grid">
+      <div id="lineage-graph" class="graph-box" role="group"
+           aria-label="Column lineage graph from raw layer through the pseudonymization boundary to the conformed layer"></div>
+      <aside id="policy-panel" class="policy-panel"></aside>
+    </div>
+    <div id="ontology-cards" class="ontology-cards"></div>
+    <p class="note">Terminology, precisely: replacing the subject key (here <code>member_key</code>) with a <code>gif</code> is
+      <strong>pseudonymization</strong> (가명처리), not encryption — the pseudonym is stable so time-series
+      analysis still works, and pseudonymized data remains personal data under privacy law.
+      <strong>Encryption</strong> applies inside the boundary: raw data and the crosswalk are
+      encrypted at rest (KMS in production). The goal is a smaller blast radius, not an exemption.</p>
+  </section>
+
+  <section id="timeline" class="card">
+    <p class="eyebrow">Step 2 · Rotating salt</p>
+    <h2>14 days of rotating salt, one stable pseudonym <span class="ko">일별 salt 롤링 · gif 유지</span></h2>
+    <p class="section-lede">The salt rotates every day, so
+      <code>daily_hash = HMAC(salt_D, subject_key)</code> changes daily — here the subject key
+      is <code>member_key</code>, but any identifier column can play that role, each with its
+      own crosswalk namespace. The crosswalk (<code>daily_hash → gif</code>) bridges yesterday's
+      hash to the same <code>gif</code> — as long as the subject returns within the 7-day window.
+      Stay away longer and you are forgotten: a new <code>gif</code> is issued.</p>
+    <div class="scrubber">
+      <button id="play-btn" type="button" aria-pressed="false">▶ Play</button>
+      <input id="day-range" type="range" min="0" max="13" step="1" value="13"
+             aria-label="Day scrubber">
+      <div id="day-label" class="day-label"></div>
+    </div>
+    <div id="day-stats" class="day-stats"></div>
+    <div id="persona-cards" class="persona-cards"></div>
+    <div id="persona-grid" class="persona-grid"></div>
+  </section>
+
+  <p class="step-next"><a href="#serve">Next: Step 3 · Serve — query the mart without plaintext →</a></p>
+</div>
+
+<div class="page" data-page="serve" id="page-serve" hidden>
+  <section id="mart" class="card">
+    <p class="eyebrow">Step 3 · The mart</p>
+    <h2>The mart, served without plaintext <span class="ko">마트 서빙</span></h2>
+    <p class="section-lede">Analysts query the conformed layer and mart freely — there is no name,
+      phone number, or plaintext subject key left to leak.</p>
+    <div class="mart-grid">
+      <div>
+        <h3>Daily active pseudonyms (distinct gif)</h3>
+        <div id="chart-daily"></div>
+      </div>
+      <div>
+        <h3>Events by type</h3>
+        <div id="chart-events"></div>
+      </div>
+      <div class="mart-wide">
+        <h3>Events by age band × region (generalized)</h3>
+        <div id="chart-heatmap"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="quality" class="card">
+    <p class="eyebrow">Governance evidence</p>
+    <h2>Quality &amp; policy report <span class="ko">품질 · 정책 리포트</span></h2>
+    <div id="quality-body"></div>
+  </section>
+
+  <p class="step-next"><a href="#ingest">Back to Step 1 · Ingest — bring your own table →</a></p>
+</div>
 
   <footer class="foot">
     <p>Layerline prototype v0 — local static demo. Salts and gifs are deterministic for reproducibility;

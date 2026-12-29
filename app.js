@@ -1,0 +1,535 @@
+/* Layerline prototype UI. All computation lives in engine.js. */
+(function () {
+  'use strict';
+  var E = window.LayerlineEngine;
+  var CONFIG = window.LAYERLINE_CONFIG || {};
+  var rows = E.generateSampleData();
+  var result = E.runPipeline(rows);
+  var mart = E.martAggregates(result.conformed);
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function $(id) { return document.getElementById(id); }
+  function gifColor(gif) {
+    var h = 0;
+    for (var i = 0; i < gif.length; i++) h = (h * 31 + gif.charCodeAt(i)) % 360;
+    return 'hsl(' + h + ', 62%, 42%)';
+  }
+  function badge(sensitivity) {
+    return '<span class="badge badge-' + esc(sensitivity) + '">' + esc(sensitivity) + '</span>';
+  }
+
+  /* ---------- Hero stat chips ---------- */
+  var s = result.stats;
+  $('stat-chips').innerHTML = [
+    ['Raw rows (14 days)', s.rawTotal],
+    ['Conformed rows served', s.conformedTotal],
+    ['Rejected with reason', s.rejectTotal],
+    ['Distinct pseudonyms (gif)', s.distinctGifs],
+    ['Return window', E.RETURN_WINDOW_DAYS + ' days'],
+    ['Plaintext identifier columns in mart', 0]
+  ].map(function (c) {
+    return '<span class="chip">' + esc(c[0]) + ' <b>' + esc(c[1]) + '</b></span>';
+  }).join('');
+
+  /* ---------- Lineage graph + policy panel ---------- */
+  var SENS_FILL = { identifier: '#ffe3e3', quasi: '#fff0db', general: '#e2f5e6' };
+  var SENS_STROKE = { identifier: '#c92a2a', quasi: '#e67700', general: '#2b8a3e' };
+  var TARGETS = [
+    { name: 'gif', from: 'member_key', label: 'pseudonymize' },
+    { name: 'age_band', from: 'birth_date', label: 'generalize' },
+    { name: 'region_coarse', from: 'region_detail', label: 'generalize' },
+    { name: 'event_type', from: 'event_type', label: 'normalize' },
+    { name: 'amount', from: 'amount', label: 'normalize' },
+    { name: 'event_date', from: 'event_at', label: 'normalize' }
+  ];
+  var RAW_X = 16, RAW_W = 176, TGT_X = 748, TGT_W = 176, NODE_H = 38;
+  function rawY(i) { return 64 + i * 56; }
+  function tgtY(i) { return 92 + i * 64; }
+  function colByName(name) {
+    return E.COLUMNS.filter(function (c) { return c.name === name; })[0];
+  }
+
+  function renderLineage(selected) {
+    var parts = [];
+    parts.push('<svg viewBox="0 0 940 540" xmlns="http://www.w3.org/2000/svg">');
+    // boundary zone
+    parts.push('<rect x="320" y="36" width="280" height="472" rx="14" fill="#fff1f1" ' +
+      'stroke="#e03131" stroke-dasharray="6 5" stroke-width="1.5"/>');
+    parts.push('<text x="460" y="60" text-anchor="middle" font-size="14" font-weight="700" fill="#c92a2a">' +
+      'L1 · Pseudonymization boundary</text>');
+    parts.push('<text x="460" y="79" text-anchor="middle" font-size="12" fill="#c92a2a">' +
+      '가명처리 경계 — plaintext lives only here</text>');
+    parts.push('<text x="' + RAW_X + '" y="44" font-size="14" font-weight="700">L0 · Raw 원본 (immutable)</text>');
+    parts.push('<text x="' + TGT_X + '" y="44" font-size="14" font-weight="700">L2 · Conformed → Mart</text>');
+    parts.push('<text x="460" y="492" text-anchor="middle" font-size="11.5" fill="#8a4b4b">' +
+      'co-register (writer) · transform (reader)</text>');
+    parts.push('<text x="460" y="508" text-anchor="middle" font-size="11.5" fill="#8a4b4b">' +
+      'raw + crosswalk encrypted at rest (KMS)</text>');
+
+    // edges
+    E.COLUMNS.forEach(function (col, i) {
+      var y1 = rawY(i) + NODE_H / 2;
+      var isSel = col.name === selected;
+      var stroke = isSel ? '#16202b' : '#9fb3c4';
+      var width = isSel ? 2.6 : 1.4;
+      if (!col.crossesBoundary) {
+        parts.push('<path d="M' + (RAW_X + RAW_W) + ' ' + y1 + ' C 300 ' + y1 + ', 380 ' + y1 + ', 448 ' + y1 +
+          '" fill="none" stroke="#e03131" stroke-width="' + width + '" stroke-dasharray="5 4"/>');
+        parts.push('<circle cx="460" cy="' + y1 + '" r="11" fill="#fff" stroke="#e03131" stroke-width="1.8"/>');
+        parts.push('<text x="460" y="' + (y1 + 4.5) + '" text-anchor="middle" font-size="13" ' +
+          'font-weight="700" fill="#e03131">✕</text>');
+        parts.push('<text x="482" y="' + (y1 + 4) + '" font-size="12" fill="#c92a2a">deleted · 차단</text>');
+      } else {
+        var ti = TARGETS.findIndex(function (t) { return t.from === col.name; });
+        var y2 = tgtY(ti) + NODE_H / 2;
+        parts.push('<path d="M' + (RAW_X + RAW_W) + ' ' + y1 + ' C 420 ' + y1 + ', 520 ' + y2 + ', ' +
+          TGT_X + ' ' + y2 + '" fill="none" stroke="' + stroke + '" stroke-width="' + width + '"/>');
+        parts.push('<text x="460" y="' + ((y1 + y2) / 2 - 6) + '" text-anchor="middle" font-size="12" ' +
+          'fill="#5b6b7a">' + esc(TARGETS[ti].label) + '</text>');
+      }
+    });
+
+    // raw nodes
+    E.COLUMNS.forEach(function (col, i) {
+      parts.push('<g class="node' + (col.name === selected ? ' selected' : '') +
+        '" data-col="' + esc(col.name) + '" tabindex="0" role="button" aria-label="Inspect column ' +
+        esc(col.name) + '">');
+      parts.push('<rect x="' + RAW_X + '" y="' + rawY(i) + '" width="' + RAW_W + '" height="' + NODE_H +
+        '" rx="8" fill="' + SENS_FILL[col.sensitivity] + '" stroke="' + SENS_STROKE[col.sensitivity] + '"/>');
+      parts.push('<text x="' + (RAW_X + 14) + '" y="' + (rawY(i) + 24) + '">' + esc(col.name) + '</text>');
+      parts.push('</g>');
+    });
+    // target nodes
+    TARGETS.forEach(function (t, i) {
+      var src = colByName(t.from);
+      parts.push('<g class="node' + (t.from === selected ? ' selected' : '') +
+        '" data-col="' + esc(t.from) + '" tabindex="0" role="button" aria-label="Inspect column ' +
+        esc(t.from) + '">');
+      parts.push('<rect x="' + TGT_X + '" y="' + tgtY(i) + '" width="' + TGT_W + '" height="' + NODE_H +
+        '" rx="8" fill="#eef6f8" stroke="' + SENS_STROKE[src.sensitivity] + '"/>');
+      parts.push('<text x="' + (TGT_X + 14) + '" y="' + (tgtY(i) + 24) + '">' + esc(t.name) + '</text>');
+      parts.push('</g>');
+    });
+    parts.push('</svg>');
+    $('lineage-graph').innerHTML = parts.join('');
+    Array.prototype.forEach.call(document.querySelectorAll('#lineage-graph .node'), function (node) {
+      function pick() { selectColumn(node.getAttribute('data-col')); }
+      node.addEventListener('click', pick);
+      node.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); }
+      });
+    });
+  }
+
+  function selectColumn(name) {
+    renderLineage(name);
+    var col = colByName(name);
+    $('policy-panel').innerHTML =
+      '<h3>' + esc(col.name) + '</h3>' +
+      badge(col.sensitivity) + ' <span class="badge badge-treatment">' + esc(col.treatment) + '</span>' +
+      '<dl>' +
+      '<dt>Ontology concept</dt><dd>' + esc(col.entity) + ' · ' + esc(col.concept) + '</dd>' +
+      '<dt>Crosses boundary as</dt><dd>' + (col.target
+        ? '<code>' + esc(col.target) + '</code>'
+        : '— blocked, deleted inside L1') + '</dd>' +
+      '<dt>Retention</dt><dd>' + esc(col.retention) + '</dd>' +
+      '<dt>Policy</dt><dd>' + esc(col.policy) + '</dd>' +
+      '</dl>';
+  }
+  selectColumn('member_key');
+
+  $('ontology-cards').innerHTML = E.ENTITIES.map(function (e) {
+    var cols = E.COLUMNS.filter(function (c) { return c.entity === e.name; })
+      .map(function (c) { return '<code>' + esc(c.name) + '</code>'; }).join(' ');
+    return '<div class="ontology-card"><b>Entity · ' + esc(e.name) + '</b>' +
+      '<span>' + esc(e.description) + '</span><div style="margin-top:6px">' + cols + '</div></div>';
+  }).join('') +
+    '<div class="ontology-card"><b>Relation</b><span>Member —performs→ Event. ' +
+    'In L2 the join key is the gif pseudonym; the plaintext member_key never leaves L1.</span></div>';
+
+  /* ---------- Timeline ---------- */
+  var KIND_LABEL = {
+    'new': 'New gif issued',
+    'returning': 'Returning within window — same gif',
+    'existing': 'Continuing — same gif'
+  };
+  function lastSeenBefore(persona, day) {
+    var past = persona.days.filter(function (d) { return d < day; });
+    return past.length ? past[past.length - 1] : null;
+  }
+  function renderDay(day) {
+    var d = result.days[day];
+    $('day-label').textContent = 'D+' + day + ' · ' + d.date;
+    $('day-stats').innerHTML = [
+      ['Salt fingerprint', d.salt.slice(0, 12) + '…'],
+      ['Raw rows', d.rawCount], ['Conformed', d.conformedCount],
+      ['Rejected', d.rejectCount], ['Active gifs', d.activeGifs],
+      ['Crosswalk entries', d.crosswalkSize],
+      ['Pruned today', d.pruned]
+    ].map(function (x) {
+      return '<span class="day-stat">' + esc(x[0]) + ' <b>' + esc(x[1]) + '</b></span>';
+    }).join('');
+
+    $('persona-cards').innerHTML = E.PERSONAS.map(function (p) {
+      var info = d.personas[p.id];
+      if (!info.present) {
+        var last = lastSeenBefore(p, day);
+        return '<div class="persona-card absent"><h3>' + esc(p.id) + ' · ' + esc(p.label) + '</h3>' +
+          '<p class="story">' + esc(p.story) + '</p>' +
+          '<div class="kv">absent today' +
+          (last !== null ? ' · last seen D+' + last + ' (' + (day - last) + ' days ago)' : '') +
+          '</div></div>';
+      }
+      return '<div class="persona-card"><h3>' + esc(p.id) + ' · ' + esc(p.label) + '</h3>' +
+        '<p class="story">' + esc(p.story) + '</p>' +
+        '<div class="kv">daily_hash ' + esc(info.hash.slice(0, 16)) + '…</div>' +
+        '<div class="status"><span class="gif-chip" style="background:' + gifColor(info.gif) + '">' +
+        esc(info.gif) + '</span> <span class="badge badge-treatment">' +
+        esc(KIND_LABEL[info.kind] || info.kind) + '</span></div></div>';
+    }).join('');
+
+    var head = '<tr><th></th>' + result.days.map(function (x) {
+      return '<th class="' + (x.day === day ? 'current' : '') + '">D+' + x.day + '</th>';
+    }).join('') + '</tr>';
+    var body = E.PERSONAS.map(function (p) {
+      var cells = result.days.map(function (x) {
+        var info = x.personas[p.id];
+        var cls = x.day === day ? ' class="current"' : '';
+        if (!info.present) return '<td class="absent' + (x.day === day ? ' current' : '') + '">·</td>';
+        return '<td' + cls + ' title="' + esc(info.gif) + '"><span class="cell-gif" style="background:' +
+          gifColor(info.gif) + '"></span></td>';
+      }).join('');
+      return '<tr><th>' + esc(p.id) + '</th>' + cells + '</tr>';
+    }).join('');
+    $('persona-grid').innerHTML = '<table>' + head + body + '</table>' +
+      '<p class="hint">Same color = same gif. Persona C changes color at D+12: ' +
+      'the 7-day window expired and the member was forgotten.</p>';
+  }
+  var range = $('day-range');
+  range.addEventListener('input', function () { renderDay(Number(range.value)); });
+  renderDay(0);
+
+  var playTimer = null;
+  $('play-btn').addEventListener('click', function () {
+    if (playTimer) {
+      clearInterval(playTimer); playTimer = null;
+      this.textContent = '▶ Play';
+      return;
+    }
+    this.textContent = '⏸ Pause';
+    var btn = this;
+    playTimer = setInterval(function () {
+      var next = Number(range.value) + 1;
+      if (next > 13) {
+        clearInterval(playTimer); playTimer = null;
+        btn.textContent = '▶ Play';
+        return;
+      }
+      range.value = next;
+      renderDay(next);
+    }, 900);
+  });
+
+  /* ---------- Mart charts ---------- */
+  var maxActive = Math.max.apply(null, result.days.map(function (d) { return d.activeGifs; }));
+  $('chart-daily').innerHTML = '<div class="bar-row">' + result.days.map(function (d) {
+    return '<div class="bar-col"><div class="bar-val">' + d.activeGifs + '</div>' +
+      '<div class="bar" style="height:' + Math.round(d.activeGifs / maxActive * 88) + '%"></div>' +
+      '<div class="bar-lab">D+' + d.day + '</div></div>';
+  }).join('') + '</div>';
+
+  var eventTypes = Object.keys(mart.byEvent).sort(function (a, b) {
+    return mart.byEvent[b].count - mart.byEvent[a].count;
+  });
+  var maxCount = Math.max.apply(null, eventTypes.map(function (t) { return mart.byEvent[t].count; }));
+  $('chart-events').innerHTML = eventTypes.map(function (t) {
+    var e = mart.byEvent[t];
+    return '<div class="hbar"><span>' + esc(t) + '</span>' +
+      '<span class="track"><span class="fill" style="display:block;width:' +
+      Math.round(e.count / maxCount * 100) + '%"></span></span>' +
+      '<span class="num">' + e.count + ' events' +
+      (e.amount ? ' · ₩' + e.amount.toLocaleString('en-US') : '') + '</span></div>';
+  }).join('');
+
+  var ageBands = ['10s', '20s', '30s', '40s', '50s', '60s', '70s+']
+    .filter(function (a) {
+      return Object.keys(mart.byAgeRegion).some(function (k) { return k.indexOf(a + '|') === 0; });
+    });
+  var regionTotals = {};
+  Object.keys(mart.byAgeRegion).forEach(function (k) {
+    var region = k.split('|')[1];
+    regionTotals[region] = (regionTotals[region] || 0) + mart.byAgeRegion[k];
+  });
+  var regions = Object.keys(regionTotals).sort(function (a, b) {
+    return regionTotals[b] - regionTotals[a];
+  });
+  var maxCell = Math.max.apply(null, Object.keys(mart.byAgeRegion).map(function (k) {
+    return mart.byAgeRegion[k];
+  }));
+  $('chart-heatmap').innerHTML = '<table class="heat"><tr><th>age \\ region</th>' +
+    regions.map(function (r) { return '<th>' + esc(r) + '</th>'; }).join('') + '</tr>' +
+    ageBands.map(function (a) {
+      return '<tr><th>' + esc(a) + '</th>' + regions.map(function (r) {
+        var v = mart.byAgeRegion[a + '|' + r] || 0;
+        var alpha = v ? (0.12 + 0.75 * v / maxCell).toFixed(2) : 0;
+        return '<td style="background:rgba(11,114,133,' + alpha + ')' +
+          (v / maxCell > 0.55 ? ';color:#fff' : '') + '">' + (v || '') + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</table>';
+
+  /* ---------- Quality & policy report ---------- */
+  var reasonRows = Object.keys(s.rejectReasons).map(function (reason) {
+    var example = result.rejects.filter(function (r) { return r.reason === reason; })[0];
+    return '<tr><td>' + esc(reason) + '</td><td>' + s.rejectReasons[reason] +
+      '</td><td>D+' + example.day + ' · ' + esc(example.row.event_type) + '</td></tr>';
+  }).join('');
+  $('quality-body').innerHTML =
+    '<div class="quality-grid">' +
+    '<div><h3>Rejected rows, with reasons</h3>' +
+    '<table class="plain"><tr><th>Reason</th><th>Rows</th><th>Example</th></tr>' +
+    reasonRows + '</table>' +
+    '<p class="hint">' + s.rawTotal + ' raw rows → ' + s.conformedTotal + ' conformed + ' +
+    s.rejectTotal + ' rejected. Nothing is silently dropped.</p></div>' +
+    '<div><h3>Policy checks</h3><ul class="check-list">' +
+    '<li class="blocked"><code>name</code>, <code>phone</code> blocked at the boundary (deleted in L1)</li>' +
+    '<li><code>member_key</code> crosses only as <code>gif</code> pseudonym</li>' +
+    '<li><code>birth_date</code> → age band, <code>region_detail</code> → province/city</li>' +
+    '<li>Crosswalk retention enforced: ' + s.prunedTotal +
+    ' expired entries pruned over 14 days</li>' +
+    '<li>Same-day rerun is idempotent (no duplicate gif issuance)</li>' +
+    '<li>Mart contains 0 plaintext identifier columns</li>' +
+    '</ul></div>' +
+    '<div><h3>Blast radius, before → after</h3>' +
+    '<table class="plain">' +
+    '<tr><th>Surface</th><th>Plaintext?</th></tr>' +
+    '<tr><td>L0 raw + L1 boundary</td><td>Yes — small, encrypted at rest (KMS)</td></tr>' +
+    '<tr><td>Crosswalk</td><td>No plaintext; hashes only, 7-day retention</td></tr>' +
+    '<tr><td>L2 conformed + mart</td><td>No — pseudonyms and generalized fields</td></tr>' +
+    '</table>' +
+    '<p class="hint">Pseudonymized data is still personal data; the win is that the ' +
+    'system you must defend like a vault shrinks to the boundary.</p></div>' +
+    '</div>';
+
+  /* ---------- Data ingestion ---------- */
+  var statusBox = $('ingest-status');
+  var candidatesBox = $('ingest-candidates');
+  var resultBox = $('ingest-result');
+
+  function setStatus(html) { statusBox.innerHTML = html; }
+
+  function showTable(headers, tableRows, sourceLabel) {
+    candidatesBox.innerHTML = '';
+    var classification = headers.map(function (h) { return E.classifyColumn(h); });
+    var classRows = classification.map(function (c) {
+      return '<tr><td><code>' + esc(c.column) + '</code></td><td>' + esc(c.concept) +
+        '</td><td>' + badge(c.sensitivity) +
+        '</td><td><span class="badge badge-treatment">' + esc(c.treatment) + '</span></td></tr>';
+    }).join('');
+    var preview = tableRows.slice(0, 8);
+    var previewHtml = '<table class="preview"><tr>' +
+      headers.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr>' +
+      preview.map(function (r) {
+        return '<tr>' + headers.map(function (h) {
+          return '<td>' + esc(r[h]) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</table>';
+    resultBox.innerHTML =
+      '<h3 style="margin-top:18px">' + esc(sourceLabel) + ' — ' + tableRows.length +
+      ' rows × ' + headers.length + ' columns</h3>' +
+      '<div class="quality-grid"><div><h3>Proposed classification (ontology · governance)</h3>' +
+      '<table class="plain"><tr><th>Column</th><th>Concept</th><th>Sensitivity</th><th>Policy</th></tr>' +
+      classRows + '</table>' +
+      '<p class="hint">Name-pattern proposal only — a human confirms before policies attach. ' +
+      'Unknown columns default to <b>review</b>, never to silent pass-through.</p></div>' +
+      '<div><h3>Preview (first ' + preview.length + ' rows)</h3>' +
+      '<div class="preview-scroll">' + previewHtml + '</div></div></div>';
+  }
+
+  function parseTextPayload(text, sourceLabel) {
+    var trimmed = String(text).trim();
+    if (!trimmed) throw new Error('Empty input');
+    if (trimmed[0] === '{' || trimmed[0] === '[') {
+      var json = E.parseJSONTables(trimmed);
+      showTable(json.headers, json.rows, sourceLabel + ' (JSON)');
+    } else {
+      var delimited = E.parseDelimited(trimmed);
+      if (!delimited.headers.length) throw new Error('Could not parse delimited text');
+      showTable(delimited.headers, delimited.rows,
+        sourceLabel + ' (' + (delimited.delimiter === '\t' ? 'TSV' : 'CSV') + ')');
+    }
+  }
+
+  function extractHtmlTables(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var tables = Array.prototype.slice.call(doc.querySelectorAll('table'));
+    return tables.map(function (table, idx) {
+      var trs = Array.prototype.slice.call(table.querySelectorAll('tr'));
+      var grid = trs.map(function (tr) {
+        return Array.prototype.slice.call(tr.querySelectorAll('th,td'))
+          .map(function (cell) { return cell.textContent.trim(); });
+      }).filter(function (r) { return r.length; });
+      if (!grid.length) return null;
+      var headers = grid[0].map(function (h, i) { return h || ('col_' + (i + 1)); });
+      var body = grid.slice(1).map(function (r) {
+        var obj = {};
+        headers.forEach(function (h, i) { obj[h] = r[i] !== undefined ? r[i] : ''; });
+        return obj;
+      });
+      return { index: idx, headers: headers, rows: body };
+    }).filter(Boolean);
+  }
+
+  // Fetch route: if config.js sets fetchProxyEndpoint, the Lambda in
+  // backend/fetch-proxy fetches server-side (no CORS); otherwise the
+  // browser fetches directly and cross-origin sites may block it.
+  function fetchUrlPayload(url, proxyEndpoint) {
+    if (proxyEndpoint) {
+      return fetch(proxyEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: url })
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (!res.ok || !data) {
+            throw new Error((data && data.error) || ('fetch proxy HTTP ' + res.status));
+          }
+          if (data.status && (data.status < 200 || data.status >= 300)) {
+            throw new Error('HTTP ' + data.status + ' from target');
+          }
+          return {
+            text: data.body || '',
+            type: (data.contentType || '').toLowerCase(),
+            truncated: !!data.truncated
+          };
+        });
+      });
+    }
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + res.statusText);
+      var type = (res.headers.get('content-type') || '').toLowerCase();
+      return res.text().then(function (text) {
+        return { text: text, type: type, truncated: false };
+      });
+    });
+  }
+
+  $('ingest-fetch').addEventListener('click', function () {
+    var url = $('ingest-url').value.trim();
+    if (!url) { setStatus('<div class="err">Enter a URL first.</div>'); return; }
+    var proxyEndpoint = String(CONFIG.fetchProxyEndpoint || '').trim();
+    var viaProxy = !!proxyEndpoint;
+    var routeLabel = viaProxy
+      ? 'server-side fetch proxy (Lambda)'
+      : 'direct browser fetch';
+    var fetchBtn = $('ingest-fetch');
+    fetchBtn.disabled = true;
+    fetchBtn.textContent = 'Fetching…';
+    function restoreFetchBtn() {
+      fetchBtn.disabled = false;
+      fetchBtn.textContent = 'Fetch';
+    }
+    function showEmptyState() {
+      resultBox.innerHTML = '<div class="empty-state"><b>No table ingested yet</b>' +
+        'Fetch a URL, paste CSV/TSV/JSON, upload a file, or load the sample CSV — ' +
+        'the preview and proposed column classification will appear here.</div>';
+    }
+    setStatus('<div class="ok">Fetching ' + esc(url) + ' via ' + routeLabel + ' …</div>');
+    resultBox.innerHTML = ''; candidatesBox.innerHTML = '';
+    fetchUrlPayload(url, proxyEndpoint).then(function (payload) {
+      restoreFetchBtn();
+      var trimmed = payload.text.trim();
+      var looksHtml = payload.type.indexOf('html') >= 0 || /^<!doctype|^<html/i.test(trimmed);
+      var truncatedNote = payload.truncated
+        ? ' <b>Note:</b> response was truncated at the proxy size limit.'
+        : '';
+      if (looksHtml) {
+        var tables = extractHtmlTables(payload.text);
+        if (!tables.length) {
+          setStatus('<div class="err">Fetched the page via ' + routeLabel +
+            ', but it contains no &lt;table&gt; elements.' + truncatedNote + '</div>');
+          showEmptyState();
+          return;
+        }
+        setStatus('<div class="ok">Found ' + tables.length + ' table(s) on the page (via ' +
+          routeLabel + '). Pick a candidate:' + truncatedNote + '</div>');
+        candidatesBox.innerHTML = tables.map(function (t, i) {
+          return '<button type="button" class="candidate ghost" data-idx="' + i + '">Table ' +
+            (t.index + 1) + ' — ' + t.rows.length + ' rows × ' + t.headers.length + ' cols (' +
+            esc(t.headers.slice(0, 3).join(', ')) + (t.headers.length > 3 ? ', …' : '') + ')</button>';
+        }).join('');
+        Array.prototype.forEach.call(candidatesBox.querySelectorAll('.candidate'), function (btn) {
+          btn.addEventListener('click', function () {
+            var t = tables[Number(btn.getAttribute('data-idx'))];
+            setStatus('<div class="ok">Table ' + (t.index + 1) + ' selected from ' + esc(url) +
+              ' (via ' + routeLabel + ').</div>');
+            showTable(t.headers, t.rows, 'HTML table ' + (t.index + 1));
+          });
+        });
+        return;
+      }
+      setStatus('<div class="ok">Fetched ' + esc(url) + ' via ' + routeLabel + '.' +
+        truncatedNote + '</div>');
+      parseTextPayload(payload.text, 'URL');
+    }).catch(function (err) {
+      restoreFetchBtn();
+      showEmptyState();
+      var cors = !viaProxy && err instanceof TypeError;
+      setStatus('<div class="err"><b>Fetch failed</b> (via ' + routeLabel + '): ' +
+        esc(err.message) +
+        (cors
+          ? '<br>This is almost certainly a <b>CORS</b> block: the browser refuses to read a ' +
+            'cross-origin response that does not opt in. No fetch-proxy endpoint is configured ' +
+            'in config.js, so this attempt went direct. With the <b>server-side fetch proxy ' +
+            '(Lambda)</b> configured, CORS does not apply — the same URL would be readable ' +
+            'there, subject to the source site\'s terms.'
+          : viaProxy
+            ? '<br>The fetch proxy refused or could not complete this fetch (SSRF guard, ' +
+              'size/time limit, or upstream error). Check that the URL is a public ' +
+              'http(s) address on the default port.'
+            : '') +
+        '<br>Meanwhile, paste the content or upload the file below — preview and classification work the same.</div>');
+    });
+  });
+
+  $('ingest-parse').addEventListener('click', function () {
+    try {
+      parseTextPayload($('ingest-paste').value, 'Pasted input');
+      setStatus('<div class="ok">Parsed pasted input.</div>');
+    } catch (err) {
+      setStatus('<div class="err"><b>Parse failed:</b> ' + esc(err.message) + '</div>');
+    }
+  });
+
+  $('ingest-sample').addEventListener('click', function () {
+    var headers = ['member_key', 'name', 'phone', 'birth_date', 'region_detail',
+      'event_type', 'amount', 'event_at'];
+    var lines = [headers.join(',')].concat(rows.slice(0, 24).map(function (r) {
+      return headers.map(function (h) {
+        var v = String(r[h]);
+        return /[",]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      }).join(',');
+    }));
+    $('ingest-paste').value = lines.join('\n');
+    try {
+      parseTextPayload($('ingest-paste').value, 'Built-in sample');
+      setStatus('<div class="ok">Loaded the built-in sample schema as CSV.</div>');
+    } catch (err) {
+      setStatus('<div class="err"><b>Parse failed:</b> ' + esc(err.message) + '</div>');
+    }
+  });
+
+  $('ingest-file').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    if (!file) return;
+    file.text().then(function (text) {
+      parseTextPayload(text, 'File ' + file.name);
+      setStatus('<div class="ok">Parsed file ' + esc(file.name) + '.</div>');
+    }).catch(function (err) {
+      setStatus('<div class="err"><b>File parse failed:</b> ' + esc(err.message) + '</div>');
+    });
+  });
+})();

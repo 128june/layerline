@@ -96,7 +96,7 @@ check('re-running the same day reuses the same gif (idempotent)', () => {
   assert.ok(second.rejects.every(r => r.reason === 'duplicate row'));
   const reg = E.coRegister(state, 0, 1001);
   assert.strictEqual(reg.kind, 'existing');
-  assert.strictEqual(reg.gif, first.registrations[1001].gif);
+  assert.strictEqual(reg.gif, first.registrations.member_key[1001].gif);
 });
 
 check('window boundary: return on day+7 keeps gif, day+8 does not', () => {
@@ -185,6 +185,109 @@ check('parser and classifier edge cases', () => {
   assert.throws(() => E.parseJSONTables('[1,2,3]'), /no objects/);
   assert.strictEqual(E.classifyColumn('주민등록번호').treatment, 'delete');
   assert.strictEqual(E.classifyColumn('계좌번호').sensitivity, 'identifier');
+});
+
+// Subject-key generalization: member_key is one case, not the design.
+check('composite subject key: same combination keeps gif, different part differs', () => {
+  const state = E.createState();
+  const spec = { name: 'phone+birth', columns: ['phone', 'birth_date'], target: 'gif' };
+  const v1 = E.subjectKeyValue({ phone: '010-1', birth_date: '1990-01-01' }, spec).value;
+  const v2 = E.subjectKeyValue({ phone: '010-1', birth_date: '1991-01-01' }, spec).value;
+  const g1 = E.coRegister(state, 0, v1, spec.name).gif;
+  assert.strictEqual(E.coRegister(state, 3, v1, spec.name).gif, g1); // within window
+  assert.notStrictEqual(E.coRegister(state, 3, v2, spec.name).gif, g1);
+  assert.strictEqual(
+    E.subjectKeyValue({ phone: '', birth_date: '1990-01-01' }, spec).error,
+    'missing phone');
+});
+
+check('namespace separation: same value, two subject keys, different gifs', () => {
+  const state = E.createState();
+  const a = E.coRegister(state, 0, '1234', 'member_key');
+  const b = E.coRegister(state, 0, '1234', 'bike_id');
+  assert.notStrictEqual(a.gif, b.gif);
+  assert.notStrictEqual(a.hash, b.hash);
+  assert.strictEqual(E.crosswalkFor(state, 'member_key').size, 1);
+  assert.strictEqual(E.crosswalkFor(state, 'bike_id').size, 1);
+  // Each namespace still bridges its own window independently.
+  assert.strictEqual(E.coRegister(state, 5, '1234', 'bike_id').gif, b.gif);
+  assert.notStrictEqual(E.coRegister(state, 20, '1234', 'member_key').gif, a.gif);
+});
+
+check('subject key spec validation rejects duplicate names/targets', () => {
+  assert.throws(() => E.normalizeSubjectKeys([
+    { columns: ['a'] }, { columns: ['a'] }]), /Duplicate subject key/);
+  assert.throws(() => E.normalizeSubjectKeys([
+    { name: 'x', columns: ['a'], target: 't' },
+    { name: 'y', columns: ['b'], target: 't' }]), /Duplicate subject key target/);
+  assert.deepStrictEqual(
+    E.normalizeSubjectKeys(['bike_id'])[0],
+    { name: 'bike_id', columns: ['bike_id'], target: 'bike_id_token', issueToken: null });
+});
+
+check('ingested pipeline: any identifier column can be the subject key', () => {
+  const headers = ['bike_id', 'rider_name', 'birth_date', 'region', 'amount', 'rented_at', 'memo'];
+  const rowsIn = [
+    { bike_id: 'B-1', rider_name: '김민준', birth_date: '1991-03-14', region: '서울특별시 강남구', amount: '₩1,000', rented_at: '2026-12-01 09:00', memo: 'x' },
+    { bike_id: 'B-1', rider_name: '김민준', birth_date: '1991-03-14', region: '서울특별시 강남구', amount: '1000', rented_at: '2026-12-04 09:00', memo: 'y' },
+    { bike_id: 'B-1', rider_name: '김민준', birth_date: '1991-03-14', region: '서울특별시 강남구', amount: '1000', rented_at: '2026-12-20 09:00', memo: 'z' },
+    { bike_id: '', rider_name: '미상', birth_date: '1990-01-01', region: '부산광역시 해운대구', amount: '1000', rented_at: '2026-12-20 10:00', memo: '' }
+  ];
+  const out = E.runIngestedPipeline(headers, rowsIn, {
+    subjectKeys: [{ name: 'bike_id', columns: ['bike_id'], target: 'bike_token' }]
+  });
+  assert.strictEqual(out.stats.conformedTotal, 3);
+  assert.strictEqual(out.stats.rejectTotal, 1);
+  assert.ok(out.stats.rejectReasons['missing bike_id']);
+  // Returns within 7 days: same token. After 16 days: forgotten, new token.
+  assert.strictEqual(out.conformed[0].bike_token, out.conformed[1].bike_token);
+  assert.notStrictEqual(out.conformed[2].bike_token, out.conformed[0].bike_token);
+  assert.strictEqual(out.stats.subjectKeys[0].distinctTokens, 2);
+  assert.strictEqual(out.stats.dateColumn, 'rented_at');
+  assert.strictEqual(out.stats.singleBatch, false);
+  for (const r of out.conformed) {
+    assert.ok(!('bike_id' in r) && !('rider_name' in r) && !('birth_date' in r) &&
+              !('memo' in r), JSON.stringify(r)); // delete + review-held
+    assert.strictEqual(r.age_band, '30s');
+    assert.strictEqual(r.region_coarse, '서울');
+    assert.strictEqual(r.amount, 1000);
+  }
+  assert.deepStrictEqual(out.stats.heldColumns, ['memo']);
+});
+
+check('ingested pipeline: default subject keys from tokenize policy, single batch', () => {
+  const headers = ['user_id', 'device_id', 'email', 'score'];
+  const rowsIn = [
+    { user_id: '42', device_id: '42', email: 'a@b.c', score: '7' },
+    { user_id: '42', device_id: '42', email: 'a@b.c', score: '9' }
+  ];
+  const out = E.runIngestedPipeline(headers, rowsIn);
+  assert.strictEqual(out.stats.singleBatch, true);
+  assert.strictEqual(out.stats.conformedTotal, 2);
+  // Same plaintext '42' under two namespaces -> different tokens,
+  // stable across rows within the batch.
+  assert.notStrictEqual(out.conformed[0].user_id_token, out.conformed[0].device_id_token);
+  assert.strictEqual(out.conformed[0].user_id_token, out.conformed[1].user_id_token);
+  assert.ok(!('email' in out.conformed[0]));
+  assert.deepStrictEqual(out.stats.heldColumns, ['score']);
+});
+
+check('ingested pipeline: composite key chosen at run time', () => {
+  const headers = ['phone', 'birth_date', 'event_type', 'event_at'];
+  const rowsIn = [
+    { phone: '010-1', birth_date: '1990-01-01', event_type: 'Login', event_at: '2026-12-01' },
+    { phone: '010-1', birth_date: '1990-01-01', event_type: 'view', event_at: '2026-12-03' },
+    { phone: '010-1', birth_date: '1992-01-01', event_type: 'view', event_at: '2026-12-03' }
+  ];
+  const out = E.runIngestedPipeline(headers, rowsIn, {
+    subjectKeys: [{ name: 'phone+birth_date', columns: ['phone', 'birth_date'],
+      target: 'subject_token' }]
+  });
+  assert.strictEqual(out.stats.conformedTotal, 3);
+  assert.strictEqual(out.conformed[0].subject_token, out.conformed[1].subject_token);
+  assert.notStrictEqual(out.conformed[2].subject_token, out.conformed[0].subject_token);
+  assert.ok(!('phone' in out.conformed[0]) && !('birth_date' in out.conformed[0]));
+  assert.strictEqual(out.conformed[0].event_type, 'login');
 });
 
 console.log('\nAll ' + passed + ' checks passed.');

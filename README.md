@@ -15,7 +15,14 @@ pseudonymized data flows out to the conformed layer and mart, where analysts
 can query freely. The system you must defend like a vault shrinks to the
 boundary.
 
-Terminology, precisely: replacing `member_key` with a `gif` pseudonym is
+The tokenized column is a policy-chosen **subject key** — any identifier
+column, or a combination of columns (composite key). The built-in sample
+uses `member_key`; the USGS preset uses `event_id`; an ingested table picks
+its own in the ingestion panel. Each subject key gets its own crosswalk
+namespace, so the same value under two subject keys never resolves to the
+same token.
+
+Terminology, precisely: replacing the subject key with a `gif` pseudonym is
 **pseudonymization**, not encryption. Encryption applies inside the boundary
 (raw data and crosswalk encrypted at rest, KMS in production). Pseudonymized
 data remains personal data — the win is a smaller blast radius, not an
@@ -30,11 +37,11 @@ separately). Re-identification is out of scope by design.
 ```mermaid
 flowchart TB
     subgraph L0["L0 · Raw (immutable)"]
-        raw[("ev_member<br/>member_key = plaintext")]
+        raw[("ev_member<br/>subject key (member_key) = plaintext")]
     end
     subgraph L1["L1 · Pseudonymization boundary"]
         ext["Extract plaintext → temp area<br/>(deleted after run)"]
-        co["co-register (writer)<br/>daily_hash = HMAC(salt_D, member_key)<br/>reproduce D-1…D-7 hashes → crosswalk lookup"]
+        co["co-register (writer)<br/>daily_hash = HMAC(salt_D, subject_key)<br/>reproduce D-1…D-7 hashes → crosswalk lookup"]
         tr["transform (reader)<br/>join crosswalk → gif<br/>delete · generalize"]
         salt["Daily salt, 7-day rolling<br/>(KMS / Secrets Manager)"]
         xw[("crosswalk<br/>daily_hash → gif<br/>expired entries pruned")]
@@ -55,18 +62,24 @@ Around the pipeline:
 - **Lineage & ontology (light).** Every column is mapped to a concept
   (Member, Event, …) and a sensitivity class (identifier / quasi-identifier /
   general). The lineage graph shows direct identifiers stopping at the
-  boundary while `member_key` crosses only as `gif`.
+  boundary while the subject key (`member_key` in the sample) crosses only
+  as `gif`.
 - **Governance (light).** Each column carries a policy — delete, generalize,
   tokenize, keep — plus retention. A policy report lists rejected rows with
   reasons; nothing is silently dropped.
 - **Ingestion automation.** Paste a URL (HTML tables are extracted, CSV/JSON
   parsed), paste CSV/TSV/JSON, or upload a file. Columns get a proposed
-  sensitivity classification ready for policy attachment. Unknown columns
-  default to **review**, never silent pass-through.
+  sensitivity classification ready for policy attachment. Pick the subject
+  key — any column, or several combined into a composite key — and run the
+  table through the boundary: delete/generalize/tokenize policies apply,
+  a date column drives daily salt rotation and the 7-day window (no date
+  column means a single batch), and unknown columns default to **review**
+  (held and dropped), never silent pass-through.
 - **Live open-data preset (USGS).** One button — "지금 입수: USGS 지진 피드" —
   fetches the [USGS earthquake feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson)
   (last 7 days, updated every minute, no API key, CORS-open) and runs the
-  real rows through the same boundary: `event_id` tokenized, `place`/`url`
+  real rows through the same generic boundary pipeline, with `event_id` as
+  its subject key: `place`/`url`
   deleted, precise coordinates generalized to a 5° grid, exact time to a
   day + hour bucket, magnitude to a band. The dot scene switches to the
   live data (place/url satellites dissolve, dots gather by reporting
@@ -84,10 +97,11 @@ Around the pipeline:
 | Daily salt rotation + crosswalk bridge | The hash changes every day, so a leaked hash or salt exposes only its window — yet the same member keeps the same `gif`, so time-series analysis works. Past data is never re-transformed; rotation cost is proportional to today's members. |
 | 7-day return window, then forgetting | Return within 7 days and you are the same `gif`; stay away longer and a new `gif` is issued. Linkability is a policy knob, not an accident. |
 | Crosswalk entries pruned after the window | Salt rolling only limits blast radius if old `daily_hash → gif` mappings are actually deleted. |
-| HMAC-SHA256, not `SHA256(salt + key)` | `member_key` values are low-entropy sequential IDs; with a leaked salt, plain hashing falls to enumeration. HMAC with a managed secret key does not. |
+| HMAC-SHA256, not `SHA256(salt + key)` | Subject-key values (e.g. `member_key`) are often low-entropy sequential IDs; with a leaked salt, plain hashing falls to enumeration. HMAC with a managed secret key does not. |
 | Random UUID `gif` in production | The pseudonym must not be derivable from the identifier. (The prototype is deterministic for reproducibility.) |
 | Writer/reader split | Only co-register touches plaintext and keys. Transform receives `daily_hash` payloads and joins the crosswalk — it cannot see plaintext even if compromised. |
 | Idempotent reruns, no backfill after salt disposal | Re-running a day reuses the same `gif`. Once a salt is destroyed, that day cannot be reproduced — a deliberate design decision, stated up front. |
+| Subject key is a policy choice, not a fixed column | The boundary does not require `member_key` to exist: any identifier column (or combination) can be tokenized, each in its own crosswalk namespace. The sample uses `member_key`, the USGS preset `event_id`, ingested tables choose at run time. |
 | No login, no re-identification feature | Judges (and analysts) should reach the mart without friction; turning a `gif` back into a person is exactly what the system must not do. |
 
 ## Run locally
@@ -111,12 +125,16 @@ node test/engine.test.js
 node test/usgs.test.js
 ```
 
-22 engine checks: SHA-256/HMAC known vectors, same-`gif` continuity, return
+28 engine checks: SHA-256/HMAC known vectors, same-`gif` continuity, return
 inside/outside the 7-day window, window boundary (day+7 vs day+8),
 idempotent rerun, plaintext absence in conformed output, generalization,
 quality rejects with reasons, crosswalk pruning, ingestion parsers
-(including duplicate-header and quote edge cases) and the column
-classifier (including substring false-positive guards).
+(including duplicate-header and quote edge cases), the column classifier
+(including substring false-positive guards), and subject-key
+generalization — composite keys, namespace separation (same value under
+two subject keys, different tokens), and the generic ingested-table
+pipeline (dated window return/forgetting, delete/generalize/review-held,
+single-batch mode, run-time composite key).
 7 USGS preset checks: classifier policy for every feed column, GeoJSON
 conversion, boundary transform (tokenize/delete/generalize, rejects with
 reasons, no `place`/`url`/precise-coordinate leakage), magnitude/depth/

@@ -1,10 +1,15 @@
 /* Layerline prototype engine — pure JS, runs in browser and Node.
    Pseudonymization boundary simulation:
-   plaintext member_key enters L1 only; daily_hash = HMAC(salt_D, member_key);
-   crosswalk maps daily_hash -> stable gif; salt rotates daily and is retained
-   for a 7-day return window, after which a returning member is "forgotten"
-   and receives a new gif. Production would hold salts/keys in KMS or
-   Secrets Manager and issue random UUID gifs; here everything is
+   the tokenized key is a policy-chosen SUBJECT KEY — any identifier
+   column, or a combination of columns (composite key). The built-in
+   sample uses member_key; the USGS preset uses event_id; ingested
+   tables pick their own. Plaintext subject-key values enter L1 only;
+   daily_hash = HMAC(salt_D, namespace + value); each subject key has
+   its own crosswalk namespace mapping daily_hash -> stable token
+   (gif). Salt rotates daily and is retained for a 7-day return
+   window, after which a returning subject is "forgotten" and receives
+   a new token. Production would hold salts/keys in KMS or Secrets
+   Manager and issue random UUID tokens; here everything is
    deterministic so the demo and tests are reproducible. */
 (function (global) {
   'use strict';
@@ -104,9 +109,11 @@
 
   /* ---------- Ontology-lite + governance-lite metadata ---------- */
   var COLUMNS = [
-    { name: 'member_key', entity: 'Member', concept: 'MemberIdentifier', sensitivity: 'identifier',
+    { name: 'member_key', entity: 'Member', concept: 'Identifier', sensitivity: 'identifier',
       treatment: 'tokenize', target: 'gif', crossesBoundary: true, retention: 'crosswalk entry: 7 days',
-      policy: 'Plaintext stays inside L1. Only the stable pseudonym (gif) crosses.' },
+      policy: 'Subject key of the sample schema. Any identifier column (or column ' +
+        'combination) can be the subject key; here it is member_key. Plaintext stays ' +
+        'inside L1. Only the stable pseudonym (gif) crosses.' },
     { name: 'name', entity: 'Member', concept: 'PersonName', sensitivity: 'identifier',
       treatment: 'delete', target: null, crossesBoundary: false, retention: 'not retained past L1',
       policy: 'Direct identifier. Blocked at the boundary.' },
@@ -131,8 +138,14 @@
   ];
 
   var ENTITIES = [
-    { name: 'Member', description: 'A person. Identified in L0 by member_key, in L2 only by gif.' },
-    { name: 'Event', description: 'An activity by a member (login, view, purchase, refund).' }
+    { name: 'Member', description: 'A person. In the sample schema, identified in L0 by ' +
+      'member_key and in L2 only by gif.' },
+    { name: 'Event', description: 'An activity by a member (login, view, purchase, refund).' },
+    { name: 'SubjectKey', description: 'Not a table: the role any identifier column (or ' +
+      'column combination) plays when policy tokenizes it. member_key in the sample, ' +
+      'event_id in the USGS preset, a bike id or building name elsewhere. Each subject ' +
+      'key gets its own crosswalk namespace, so the same value under two subject keys ' +
+      'never resolves to the same token.' }
   ];
 
   /* ---------- Column classification for ingested tables ---------- */
@@ -382,19 +395,90 @@
     return dt.toISOString().slice(0, 10);
   }
 
-  /* ---------- Pseudonymization engine ---------- */
+  /* ---------- Pseudonymization engine ----------
+     A subject key spec is { name, columns, target }:
+       name    crosswalk namespace (defaults to columns joined by '+')
+       columns one identifier column, or several for a composite key
+       target  conformed-layer field the token is written to
+     The sample schema's subject key is member_key -> gif; nothing in
+     the engine requires that column to exist. */
   var RETURN_WINDOW_DAYS = 7;
   var MASTER_SECRET = 'layerline-demo-master-secret'; // simulation only; production: KMS
 
-  function saltForDay(day) {
-    return hmacSha256Hex(MASTER_SECRET, 'salt:' + dateOfDay(day)).slice(0, 32);
+  var SAMPLE_SUBJECT_KEYS = [
+    { name: 'member_key', columns: ['member_key'], target: 'gif' }
+  ];
+
+  function saltForDate(dateStr) {
+    return hmacSha256Hex(MASTER_SECRET, 'salt:' + dateStr).slice(0, 32);
   }
-  function dailyHash(day, memberKey) {
-    return hmacSha256Hex(saltForDay(day), String(memberKey));
+  function saltForDay(day) { return saltForDate(dateOfDay(day)); }
+  // Namespace is part of the hash input: the same plaintext value under
+  // two subject keys produces unrelated daily hashes and tokens.
+  function dailyHash(day, value, namespace) {
+    return hmacSha256Hex(saltForDay(day),
+      String(namespace || 'member_key') + '\u0000' + String(value));
+  }
+
+  function normalizeSubjectKeys(subjectKeys, allowEmpty) {
+    if (allowEmpty && Array.isArray(subjectKeys) && !subjectKeys.length) return [];
+    var specs = (subjectKeys && subjectKeys.length ? subjectKeys : SAMPLE_SUBJECT_KEYS)
+      .map(function (spec) {
+        if (typeof spec === 'string') spec = { columns: [spec] };
+        var columns = (spec.columns || []).slice();
+        if (!columns.length) throw new Error('Subject key spec has no columns');
+        return {
+          name: spec.name || columns.join('+'),
+          columns: columns,
+          target: spec.target ||
+            (columns.length === 1 ? columns[0] + '_token' : 'subject_token'),
+          issueToken: spec.issueToken || null
+        };
+      });
+    var names = {}, targets = {};
+    specs.forEach(function (spec) {
+      if (names[spec.name]) throw new Error('Duplicate subject key: ' + spec.name);
+      if (targets[spec.target]) {
+        throw new Error('Duplicate subject key target: ' + spec.target);
+      }
+      names[spec.name] = true; targets[spec.target] = true;
+    });
+    return specs;
+  }
+
+  // Canonical subject-key value for a row, or { error } when a component
+  // is missing/invalid. Objects/arrays would all stringify to the same
+  // hash input and collapse distinct subjects into one token.
+  function subjectKeyValue(row, spec) {
+    var parts = [];
+    for (var i = 0; i < spec.columns.length; i++) {
+      var col = spec.columns[i];
+      var v = row[col];
+      if (typeof v === 'string') v = v.trim();
+      if (v === '' || v === null || v === undefined) {
+        return { error: 'missing ' + col };
+      }
+      if ((typeof v !== 'string' && typeof v !== 'number') ||
+          (typeof v === 'number' && !isFinite(v))) {
+        return { error: 'invalid ' + col };
+      }
+      parts.push(String(v));
+    }
+    return { value: parts.length === 1 ? parts[0] : JSON.stringify(parts) };
   }
 
   function createState() {
-    return { crosswalk: new Map(), gifCounter: 0, prunedTotal: 0, seenSignatures: new Set() };
+    var state = {
+      crosswalks: new Map(), // namespace -> Map(daily_hash -> {gif, day})
+      gifCounter: 0, prunedTotal: 0, seenSignatures: new Set()
+    };
+    // Alias for the sample namespace (legacy readers/tests).
+    state.crosswalk = crosswalkFor(state, 'member_key');
+    return state;
+  }
+  function crosswalkFor(state, namespace) {
+    if (!state.crosswalks.has(namespace)) state.crosswalks.set(namespace, new Map());
+    return state.crosswalks.get(namespace);
   }
 
   function issueGif(state) {
@@ -403,40 +487,59 @@
   }
 
   /* co-register (writer): the only step that touches plaintext + salt.
-     Returns { gif, kind } where kind is 'existing' | 'returning' | 'new'. */
-  function coRegister(state, day, memberKey) {
-    var today = dailyHash(day, memberKey);
-    if (state.crosswalk.has(today)) {
-      return { gif: state.crosswalk.get(today).gif, hash: today, kind: 'existing' };
+     Returns { gif, hash, kind }, kind 'existing'|'returning'|'new'.
+     issueToken(value, seq) may override token format (USGS preset);
+     the crosswalk/window rules are identical either way. */
+  function coRegister(state, day, value, namespace, issueToken) {
+    namespace = namespace || 'member_key';
+    var crosswalk = crosswalkFor(state, namespace);
+    var today = dailyHash(day, value, namespace);
+    if (crosswalk.has(today)) {
+      return { gif: crosswalk.get(today).gif, hash: today, kind: 'existing' };
     }
     for (var back = 1; back <= RETURN_WINDOW_DAYS; back++) {
-      if (day - back < 0) break;
-      var past = dailyHash(day - back, memberKey);
-      if (state.crosswalk.has(past)) {
-        var gif = state.crosswalk.get(past).gif;
-        state.crosswalk.set(today, { gif: gif, day: day });
+      var past = dailyHash(day - back, value, namespace);
+      if (crosswalk.has(past)) {
+        var gif = crosswalk.get(past).gif;
+        crosswalk.set(today, { gif: gif, day: day });
         return { gif: gif, hash: today, kind: 'returning' };
       }
     }
-    var newGif = issueGif(state);
-    state.crosswalk.set(today, { gif: newGif, day: day });
+    state.gifCounter++;
+    var newGif = issueToken
+      ? issueToken(value, state.gifCounter)
+      : 'gif_' + sha256Hex('gif:' + state.gifCounter).slice(0, 8);
+    crosswalk.set(today, { gif: newGif, day: day });
     return { gif: newGif, hash: today, kind: 'new' };
   }
 
-  function processDay(state, day, rows) {
+  // Retention: crosswalk entries older than the return window are
+  // deleted in every namespace, so a leak exposes at most the last
+  // 7 days of mappings per subject key.
+  function pruneCrosswalks(state, day) {
+    var pruned = 0;
+    state.crosswalks.forEach(function (crosswalk) {
+      crosswalk.forEach(function (entry, hash) {
+        if (entry.day < day - RETURN_WINDOW_DAYS) {
+          crosswalk.delete(hash); pruned++;
+        }
+      });
+    });
+    state.prunedTotal += pruned;
+    return pruned;
+  }
+
+  function processDay(state, day, rows, subjectKeys) {
+    var specs = normalizeSubjectKeys(subjectKeys);
     var conformed = [], rejects = [], registrations = {};
+    specs.forEach(function (spec) { registrations[spec.name] = {}; });
     rows.forEach(function (row) {
       function reject(reason) { rejects.push({ day: day, reason: reason, row: row }); }
-      var memberKey = row.member_key;
-      if (typeof memberKey === 'string') memberKey = memberKey.trim();
-      if (memberKey === '' || memberKey === null || memberKey === undefined) {
-        return reject('missing member_key');
-      }
-      // Objects/arrays would all stringify to the same hash input and
-      // collapse distinct members into one gif.
-      if ((typeof memberKey !== 'string' && typeof memberKey !== 'number') ||
-          (typeof memberKey === 'number' && !isFinite(memberKey))) {
-        return reject('invalid member_key');
+      var values = {};
+      for (var i = 0; i < specs.length; i++) {
+        var extracted = subjectKeyValue(row, specs[i]);
+        if (extracted.error) return reject(extracted.error);
+        values[specs[i].name] = extracted.value;
       }
       var amount = parseAmount(row.amount);
       if (amount === null) return reject('invalid amount: ' + row.amount);
@@ -445,76 +548,355 @@
       var eventType = String(row.event_type || '').trim().toLowerCase() || 'unknown';
       // Signature over normalized values, so ' PURCHASE '/'₩12,000' and
       // 'purchase'/12000 are the same event for duplicate detection.
-      // Include time-of-day: same member/type/amount on one day at
+      // Include time-of-day: same subject/type/amount on one day at
       // different times are distinct events, not duplicates.
       var timeMatch = String(row.event_at || '').match(/(\d{1,2}):(\d{2})/);
       var timeKey = timeMatch
         ? ('0' + timeMatch[1]).slice(-2) + ':' + timeMatch[2]
         : String(row.event_at || '');
-      var signature = JSON.stringify([String(memberKey), eventType, amount, eventDate, timeKey]);
+      var signature = JSON.stringify(
+        specs.map(function (spec) { return values[spec.name]; })
+          .concat([eventType, amount, eventDate, timeKey]));
       if (state.seenSignatures.has(signature)) return reject('duplicate row');
       state.seenSignatures.add(signature);
 
-      var reg = coRegister(state, day, memberKey);
-      if (!registrations[memberKey]) {
-        registrations[memberKey] = { gif: reg.gif, hash: reg.hash, kind: reg.kind };
-      }
       // transform (reader): receives no plaintext identifiers in output
-      conformed.push({
-        gif: reg.gif,
-        age_band: ageBand(row.birth_date),
-        region_coarse: regionCoarse(row.region_detail),
-        event_type: eventType,
-        amount: amount,
-        event_date: eventDate,
-        day: day
+      var out = {};
+      specs.forEach(function (spec) {
+        var reg = coRegister(state, day, values[spec.name], spec.name, spec.issueToken);
+        if (!registrations[spec.name][values[spec.name]]) {
+          registrations[spec.name][values[spec.name]] =
+            { gif: reg.gif, hash: reg.hash, kind: reg.kind };
+        }
+        out[spec.target] = reg.gif;
       });
+      out.age_band = ageBand(row.birth_date);
+      out.region_coarse = regionCoarse(row.region_detail);
+      out.event_type = eventType;
+      out.amount = amount;
+      out.event_date = eventDate;
+      out.day = day;
+      conformed.push(out);
     });
-    // Retention: crosswalk entries older than the return window are deleted,
-    // so a leak exposes at most the last 7 days of mappings.
-    var pruned = 0;
-    state.crosswalk.forEach(function (entry, hash) {
-      if (entry.day < day - RETURN_WINDOW_DAYS) { state.crosswalk.delete(hash); pruned++; }
-    });
-    state.prunedTotal += pruned;
+    var pruned = pruneCrosswalks(state, day);
     return { conformed: conformed, rejects: rejects, registrations: registrations, pruned: pruned };
   }
 
-  function runPipeline(rows) {
+  function runPipeline(rows, subjectKeys) {
+    var specs = normalizeSubjectKeys(subjectKeys);
     var state = createState();
     var days = [], allConformed = [], allRejects = [];
     for (var day = 0; day < 14; day++) {
       var dayRows = rows.filter(function (r) { return r.day === day; });
-      var result = processDay(state, day, dayRows);
+      var result = processDay(state, day, dayRows, specs);
       allConformed = allConformed.concat(result.conformed);
       allRejects = allRejects.concat(result.rejects);
       var personas = {};
       PERSONAS.forEach(function (p) {
-        var reg = result.registrations[p.member_key];
+        var reg = result.registrations.member_key &&
+          result.registrations.member_key[p.member_key];
         personas[p.id] = reg
           ? { present: true, gif: reg.gif, hash: reg.hash, kind: reg.kind }
           : { present: false };
       });
       var active = {};
-      result.conformed.forEach(function (r) { active[r.gif] = true; });
+      result.conformed.forEach(function (r) { active[r[specs[0].target]] = true; });
+      var crosswalkSizes = {};
+      specs.forEach(function (spec) {
+        crosswalkSizes[spec.name] = crosswalkFor(state, spec.name).size;
+      });
       days.push({
         day: day, date: dateOfDay(day), salt: saltForDay(day),
         rawCount: dayRows.length, conformedCount: result.conformed.length,
         rejectCount: result.rejects.length, activeGifs: Object.keys(active).length,
-        crosswalkSize: state.crosswalk.size, pruned: result.pruned, personas: personas
+        crosswalkSize: crosswalkSizes[specs[0].name], crosswalkSizes: crosswalkSizes,
+        pruned: result.pruned, personas: personas
       });
     }
     var rejectReasons = {};
     allRejects.forEach(function (r) { rejectReasons[r.reason] = (rejectReasons[r.reason] || 0) + 1; });
     var distinctGifs = {};
-    allConformed.forEach(function (r) { distinctGifs[r.gif] = true; });
+    allConformed.forEach(function (r) { distinctGifs[r[specs[0].target]] = true; });
     return {
       days: days, conformed: allConformed, rejects: allRejects,
       stats: {
         rawTotal: rows.length, conformedTotal: allConformed.length,
         rejectTotal: allRejects.length, rejectReasons: rejectReasons,
         distinctGifs: Object.keys(distinctGifs).length,
-        prunedTotal: state.prunedTotal, finalCrosswalkSize: state.crosswalk.size
+        prunedTotal: state.prunedTotal,
+        finalCrosswalkSize: crosswalkFor(state, specs[0].name).size
+      }
+    };
+  }
+
+  /* ---------- Generic ingested-table pipeline ----------
+     Runs an arbitrary ingested table through the boundary:
+       - subject keys come from options.subjectKeys, or default to one
+         per tokenize-policy column (each its own namespace)
+       - delete columns drop; generalize/normalize/keep columns are
+         transformed by concept; review columns are HELD (dropped and
+         reported), never silently passed through
+       - a date column (options.dateColumn, else the first EventTime
+         column with parseable dates) drives daily salt rotation and
+         the 7-day window; without one, rows run as a single batch
+     options.columnPolicies[col] may override { treatment, target,
+     transform(value, row) } — transform returns a scalar, an object
+     of output fields, or { reject: 'reason' }.
+     options.uniqueSubjectKey rejects repeat subject values (USGS). */
+  function epochDayOf(dateStr) {
+    var p = dateStr.split('-');
+    return Math.floor(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])) / 86400000);
+  }
+  // processDay numbers days from BASE_DATE; ingested dates map onto
+  // the same axis so salt/window math is shared.
+  var BASE_EPOCH_DAY = epochDayOf(BASE_DATE);
+
+  function defaultGeneralize(col, concept, value) {
+    if (value === '' || value === null || value === undefined) return 'unknown';
+    switch (concept) {
+      case 'DateOfBirth': return ageBand(value);
+      case 'Location': return regionCoarse(value);
+      case 'Magnitude': return magBand(value);
+      case 'Depth': return depthBand(value);
+      case 'Age': {
+        var age = Number(value);
+        if (!isFinite(age) || age < 0 || age > 130) return 'unknown';
+        return age < 20 ? '10s' : age >= 70 ? '70s+' :
+          Math.floor(age / 10) * 10 + 's';
+      }
+      case 'Demographics': return String(value).trim().toLowerCase() || 'unknown';
+      default: {
+        var n = Number(value);
+        if (isFinite(n) && String(value).trim() !== '') {
+          var lo = Math.floor(n / 10) * 10;
+          return lo + '-' + (lo + 9);
+        }
+        return '*';
+      }
+    }
+  }
+  function generalizeTarget(col, concept) {
+    if (concept === 'DateOfBirth') return col.replace(/birth_date|birth|dob/i, 'age') + '_band';
+    if (concept === 'Location') return col + '_coarse';
+    return col + '_band';
+  }
+
+  function runIngestedPipeline(headers, rows, options) {
+    options = options || {};
+    var classification = {};
+    headers.forEach(function (h) { classification[h] = classifyColumn(h); });
+    var overrides = options.columnPolicies || {};
+
+    var specs;
+    if (options.subjectKeys) {
+      specs = normalizeSubjectKeys(options.subjectKeys, true);
+    } else {
+      var tokenizeCols = headers.filter(function (h) {
+        var t = (overrides[h] && overrides[h].treatment) || classification[h].treatment;
+        return t === 'tokenize';
+      });
+      specs = tokenizeCols.length
+        ? normalizeSubjectKeys(tokenizeCols.map(function (h) {
+            return { name: h, columns: [h],
+              target: (overrides[h] && overrides[h].target) || h + '_token' };
+          }))
+        : [];
+    }
+    var subjectColumns = {};
+    specs.forEach(function (spec) {
+      spec.columns.forEach(function (c) { subjectColumns[c] = spec; });
+    });
+
+    // Date column: explicit, else first EventTime column that parses.
+    var dateColumn = options.dateColumn || null;
+    if (!dateColumn) {
+      for (var hi = 0; hi < headers.length && !dateColumn; hi++) {
+        var h = headers[hi];
+        if (classification[h].concept !== 'EventTime' || subjectColumns[h]) continue;
+        var parseable = rows.some(function (r) { return parseEventDate(r[h]); });
+        if (parseable) dateColumn = h;
+      }
+    }
+
+    // Coordinate pair generalizes together into one grid cell.
+    var latCol = null, lonCol = null;
+    headers.forEach(function (col) {
+      if (classification[col].concept !== 'PreciseCoordinates') return;
+      if (/lat|위도/i.test(col)) latCol = col;
+      if (/lon|lng|경도/i.test(col)) lonCol = col;
+    });
+    var coordPair = (latCol && lonCol && !subjectColumns[latCol] &&
+      !subjectColumns[lonCol]) ? { lat: latCol, lon: lonCol } : null;
+
+    var heldColumns = headers.filter(function (col) {
+      if (subjectColumns[col]) return false;
+      var t = (overrides[col] && overrides[col].treatment) ||
+        classification[col].treatment;
+      return t === 'review';
+    });
+
+    // Group rows by day (calendar offsets), preserving input order
+    // within a day; undated/invalid-date rows reject in place.
+    var state = createState();
+    var conformed = [], rejects = [];
+    var seenSignatures = new Set();
+    var seenSubjects = {}; // spec name -> Set of values (unique mode)
+    specs.forEach(function (spec) { seenSubjects[spec.name] = new Set(); });
+    var daysSeen = {};
+    var ordered = rows.map(function (row, idx) {
+      var dateStr = dateColumn ? parseEventDate(row[dateColumn]) : null;
+      return { row: row, idx: idx, dateStr: dateStr,
+        day: dateStr ? epochDayOf(dateStr) - BASE_EPOCH_DAY : null };
+    });
+    var dated = ordered.filter(function (o) { return o.day !== null; })
+      .sort(function (a, b) { return a.day - b.day || a.idx - b.idx; });
+    var undated = ordered.filter(function (o) { return o.day === null; });
+    // Single-batch mode when there is no usable date column at all.
+    var singleBatch = !dateColumn;
+    var queue = singleBatch ? ordered : dated.concat(undated);
+    var currentDay = null;
+
+    queue.forEach(function (item) {
+      var row = item.row;
+      function reject(reason) { rejects.push({ reason: reason, row: row }); }
+      var day = singleBatch ? 0 : item.day;
+      if (!singleBatch && day === null) {
+        return reject('invalid ' + dateColumn);
+      }
+      if (day !== currentDay) {
+        if (currentDay !== null) pruneCrosswalks(state, currentDay);
+        currentDay = day;
+        daysSeen[day] = true;
+      }
+      var values = {};
+      for (var i = 0; i < specs.length; i++) {
+        var extracted = subjectKeyValue(row, specs[i]);
+        if (extracted.error) return reject(extracted.error);
+        values[specs[i].name] = extracted.value;
+      }
+      if (options.uniqueSubjectKey) {
+        for (var u = 0; u < specs.length; u++) {
+          if (seenSubjects[specs[u].name].has(values[specs[u].name])) {
+            return reject('duplicate ' + specs[u].name);
+          }
+        }
+      } else {
+        var signature = JSON.stringify(headers.map(function (col) {
+          return row[col] === null || row[col] === undefined ? '' : String(row[col]);
+        }));
+        if (seenSignatures.has(signature)) return reject('duplicate row');
+        seenSignatures.add(signature);
+      }
+
+      // Transform non-subject columns first; a reject here must not
+      // register subject keys or mark unique subjects as seen.
+      var out = {};
+      var pendingTokens = [];
+      for (var ci = 0; ci < headers.length; ci++) {
+        var col = headers[ci];
+        var spec = subjectColumns[col];
+        if (spec) {
+          if (spec.columns[0] === col) pendingTokens.push(spec);
+          continue;
+        }
+        if (coordPair && col === coordPair.lon) continue;
+        var policy = overrides[col] || {};
+        var treatment = policy.treatment || classification[col].treatment;
+        var concept = classification[col].concept;
+        var value = row[col];
+        if (treatment === 'delete' || treatment === 'review') continue;
+        if (coordPair && col === coordPair.lat && !policy.transform) {
+          var grid = coordGrid(row[coordPair.lat], row[coordPair.lon]);
+          if (!grid) return reject('invalid coordinates');
+          out[policy.target || 'coord_grid'] = grid;
+          continue;
+        }
+        if (policy.transform) {
+          var produced = policy.transform(value, row);
+          if (produced && typeof produced === 'object' && produced.reject) {
+            return reject(produced.reject);
+          }
+          if (produced && typeof produced === 'object') {
+            Object.keys(produced).forEach(function (k) { out[k] = produced[k]; });
+          } else {
+            out[policy.target || col] = produced;
+          }
+          continue;
+        }
+        if (treatment === 'generalize') {
+          out[policy.target || generalizeTarget(col, concept)] =
+            defaultGeneralize(col, concept, value);
+        } else if (treatment === 'normalize' && concept === 'EventTime') {
+          var d = parseEventDate(value);
+          if (!d) return reject('invalid ' + col);
+          var tm = String(value).match(/(\d{1,2}):(\d{2})/);
+          out[policy.target || col + '_date'] = d;
+          out[col + '_hour'] = tm ? ('0' + tm[1]).slice(-2) + ':00' : 'unknown';
+        } else if (treatment === 'normalize' && concept === 'MonetaryAmount') {
+          var amt = parseAmount(value);
+          if (amt === null) return reject('invalid ' + col + ': ' + value);
+          out[policy.target || col] = amt;
+        } else { // normalize / keep
+          out[policy.target || col] =
+            value === null || value === undefined ? '' : String(value).trim();
+          if (concept === 'Category') {
+            out[policy.target || col] =
+              out[policy.target || col].toLowerCase() || 'unknown';
+          }
+        }
+      }
+
+      // All checks passed: register subject keys and emit. Token
+      // fields lead the conformed row, in spec order.
+      var finalRow = {};
+      pendingTokens.forEach(function (spec) {
+        var reg = coRegister(state, day, values[spec.name], spec.name, spec.issueToken);
+        finalRow[spec.target] = reg.gif;
+      });
+      Object.keys(out).forEach(function (k) { finalRow[k] = out[k]; });
+      if (options.uniqueSubjectKey) {
+        specs.forEach(function (spec) {
+          seenSubjects[spec.name].add(values[spec.name]);
+        });
+      }
+      conformed.push(finalRow);
+    });
+    if (currentDay !== null) pruneCrosswalks(state, currentDay);
+
+    var rejectReasons = {};
+    rejects.forEach(function (r) {
+      rejectReasons[r.reason] = (rejectReasons[r.reason] || 0) + 1;
+    });
+    var subjectStats = specs.map(function (spec) {
+      var distinct = {};
+      conformed.forEach(function (r) { distinct[r[spec.target]] = true; });
+      return {
+        name: spec.name, columns: spec.columns.slice(), target: spec.target,
+        distinctTokens: Object.keys(distinct).length,
+        crosswalkSize: crosswalkFor(state, spec.name).size
+      };
+    });
+    var dayList = Object.keys(daysSeen).map(Number).sort(function (a, b) { return a - b; });
+    return {
+      conformed: conformed,
+      rejects: rejects,
+      subjectKeys: specs.map(function (spec) {
+        return { name: spec.name, columns: spec.columns.slice(), target: spec.target };
+      }),
+      stats: {
+        rawTotal: rows.length,
+        conformedTotal: conformed.length,
+        rejectTotal: rejects.length,
+        rejectReasons: rejectReasons,
+        subjectKeys: subjectStats,
+        heldColumns: heldColumns,
+        dateColumn: dateColumn,
+        singleBatch: singleBatch,
+        dayCount: singleBatch ? 1 : dayList.length,
+        firstDate: !singleBatch && dayList.length ? dateOfDay(dayList[0]) : null,
+        lastDate: !singleBatch && dayList.length
+          ? dateOfDay(dayList[dayList.length - 1]) : null,
+        prunedTotal: state.prunedTotal
       }
     };
   }
@@ -600,34 +982,43 @@
     return 'evt_' + sha256Hex('usgs-event:' + eventId).slice(0, 10);
   }
 
+  // The preset is one configuration of the generic ingested-table
+  // pipeline: event_id is the subject key (its own crosswalk
+  // namespace), place/url delete, coordinates/time/magnitude/depth
+  // generalize, categories normalize. Token format stays evt_… via
+  // the spec's issueToken hook.
   function transformUsgsRows(rows) {
-    var conformed = [], rejects = [], seenIds = {};
-    rows.forEach(function (row) {
-      function reject(reason) { rejects.push({ reason: reason, row: row }); }
-      var eventId = String(row.event_id === null || row.event_id === undefined
-        ? '' : row.event_id).trim();
-      if (!eventId) return reject('missing event_id');
-      if (seenIds[eventId]) return reject('duplicate event_id');
-      var when = new Date(row.exact_time);
-      if (isNaN(when.getTime())) return reject('invalid exact_time');
-      var grid = coordGrid(row.latitude, row.longitude);
-      if (!grid) return reject('invalid coordinates');
-      seenIds[eventId] = true;
-      var iso = when.toISOString();
-      // Boundary output: no place, url, precise coordinates, or exact time.
-      conformed.push({
-        event_token: usgsEventToken(eventId),
-        net: String(row.net || 'unknown').trim().toLowerCase() || 'unknown',
-        status: String(row.status || 'unknown').trim().toLowerCase() || 'unknown',
-        mag_type: String(row.magType || 'unknown').trim().toLowerCase() || 'unknown',
-        type: String(row.type || 'unknown').trim().toLowerCase() || 'unknown',
-        mag_band: magBand(row.mag),
-        depth_band: depthBand(row.depth_km),
-        coord_grid: grid,
-        event_date: iso.slice(0, 10),
-        event_hour: iso.slice(11, 13) + ':00'
-      });
+    var run = runIngestedPipeline(USGS_HEADERS, rows, {
+      subjectKeys: [{
+        name: 'event_id', columns: ['event_id'], target: 'event_token',
+        issueToken: function (value) { return usgsEventToken(value); }
+      }],
+      dateColumn: 'exact_time',
+      uniqueSubjectKey: true,
+      columnPolicies: {
+        place: { treatment: 'delete' },
+        url: { treatment: 'delete' },
+        exact_time: {
+          treatment: 'normalize',
+          transform: function (value) {
+            var when = new Date(value);
+            if (isNaN(when.getTime())) return { reject: 'invalid exact_time' };
+            var iso = when.toISOString();
+            return { event_date: iso.slice(0, 10), event_hour: iso.slice(11, 13) + ':00' };
+          }
+        },
+        latitude: { treatment: 'generalize', target: 'coord_grid' },
+        depth_km: { treatment: 'generalize', target: 'depth_band',
+          transform: function (v) { return depthBand(v); } },
+        mag: { treatment: 'generalize', target: 'mag_band',
+          transform: function (v) { return magBand(v); } },
+        magType: { treatment: 'normalize', target: 'mag_type',
+          transform: function (v) {
+            return String(v || 'unknown').trim().toLowerCase() || 'unknown';
+          } }
+      }
     });
+    var conformed = run.conformed, rejects = run.rejects;
 
     var cellTotals = {}, byNet = {}, grids = {}, daysSeen = {}, maxCell = 0;
     conformed.forEach(function (r) {
@@ -638,19 +1029,15 @@
       grids[r.coord_grid] = true;
       daysSeen[r.event_date] = true;
     });
-    var rejectReasons = {};
-    rejects.forEach(function (r) {
-      rejectReasons[r.reason] = (rejectReasons[r.reason] || 0) + 1;
-    });
     return {
       conformed: conformed,
       rejects: rejects,
       stats: {
-        rawTotal: rows.length,
-        conformedTotal: conformed.length,
-        rejectTotal: rejects.length,
-        rejectReasons: rejectReasons,
-        distinctTokens: conformed.length,
+        rawTotal: run.stats.rawTotal,
+        conformedTotal: run.stats.conformedTotal,
+        rejectTotal: run.stats.rejectTotal,
+        rejectReasons: run.stats.rejectReasons,
+        distinctTokens: run.stats.subjectKeys[0].distinctTokens,
         coordGrids: Object.keys(grids).length,
         nets: Object.keys(byNet).length
       },
@@ -737,9 +1124,14 @@
     parseDelimited: parseDelimited, parseJSONTables: parseJSONTables,
     generateSampleData: generateSampleData, dateOfDay: dateOfDay, BASE_DATE: BASE_DATE,
     ageBand: ageBand, regionCoarse: regionCoarse, parseAmount: parseAmount, parseEventDate: parseEventDate,
-    RETURN_WINDOW_DAYS: RETURN_WINDOW_DAYS, saltForDay: saltForDay, dailyHash: dailyHash,
-    createState: createState, coRegister: coRegister, processDay: processDay,
-    runPipeline: runPipeline, martAggregates: martAggregates,
+    RETURN_WINDOW_DAYS: RETURN_WINDOW_DAYS, saltForDay: saltForDay,
+    saltForDate: saltForDate, dailyHash: dailyHash,
+    SAMPLE_SUBJECT_KEYS: SAMPLE_SUBJECT_KEYS,
+    normalizeSubjectKeys: normalizeSubjectKeys, subjectKeyValue: subjectKeyValue,
+    createState: createState, crosswalkFor: crosswalkFor, coRegister: coRegister,
+    pruneCrosswalks: pruneCrosswalks, processDay: processDay,
+    runPipeline: runPipeline, runIngestedPipeline: runIngestedPipeline,
+    martAggregates: martAggregates,
     gifHue: gifHue, AGE_BANDS: AGE_BANDS, martLayout: martLayout,
     USGS_HEADERS: USGS_HEADERS, MAG_BANDS: MAG_BANDS,
     usgsRowsFromGeoJSON: usgsRowsFromGeoJSON, magBand: magBand,

@@ -5,17 +5,23 @@
  *
  *   POST { "rows": [ {member_key, name, phone, birth_date, region_detail,
  *                     event_type, amount, event_at}, ... ],
- *          "date": "2026-12-01" }
+ *          "date": "2026-12-01",
+ *          "subjectKeys": [{ "name": "member_key",
+ *                            "columns": ["member_key"], "target": "gif" }] }
+ * subjectKeys is optional and defaults to the sample schema above. The
+ * tokenized key is a policy choice: any identifier column (or column
+ * combination) can be a subject key, each in its own crosswalk
+ * namespace (namespace is part of the hash input, as in engine.js).
  *   -> 200 { date, conformed: [{gif, age_band, region_coarse, event_type,
  *                               amount, event_date}, ...],
  *            rejects:   [{index, reason}, ...],
  *            stats, meta }
  *
- * co-register (writer): daily_hash = HMAC(salt_D, member_key). The
+ * co-register (writer): daily_hash = HMAC(salt_D, namespace + subject value). The
  * crosswalk (daily_hash -> gif) is consulted for today and the previous
  * RETURN_WINDOW_DAYS salts; a hit reuses the gif, a miss issues a new
  * random gif. transform (reader): name/phone are deleted, birth_date and
- * region_detail are generalized, member_key crosses only as gif.
+ * region_detail are generalized, subject keys cross only as tokens.
  * Rejects carry only {index, reason} — plaintext rows are never echoed
  * back or logged.
  *
@@ -180,13 +186,15 @@ function issueGif() {
 }
 
 // co-register (writer): the only step that touches plaintext + salt.
-async function coRegister(store, dateStr, memberKey, masterSecret) {
-  const todayHash = engine.hmacSha256Hex(saltForDate(dateStr, masterSecret), String(memberKey));
+async function coRegister(store, dateStr, value, masterSecret, namespace) {
+  const ns = namespace || 'member_key';
+  const hashInput = ns + '\u0000' + String(value);
+  const todayHash = engine.hmacSha256Hex(saltForDate(dateStr, masterSecret), hashInput);
   const existing = await store.get(todayHash);
   if (existing) return { gif: existing.gif, kind: 'existing' };
   for (let back = 1; back <= RETURN_WINDOW_DAYS; back++) {
     const pastDate = shiftDate(dateStr, -back);
-    const pastHash = engine.hmacSha256Hex(saltForDate(pastDate, masterSecret), String(memberKey));
+    const pastHash = engine.hmacSha256Hex(saltForDate(pastDate, masterSecret), hashInput);
     const found = await store.get(pastHash);
     if (found) {
       await store.put(todayHash, { gif: found.gif, date: dateStr });
@@ -198,31 +206,31 @@ async function coRegister(store, dateStr, memberKey, masterSecret) {
   return { gif, kind: 'new' };
 }
 
-async function processRows(rows, dateStr, masterSecret, store) {
+async function processRows(rows, dateStr, masterSecret, store, subjectKeys) {
+  const specs = engine.normalizeSubjectKeys(subjectKeys);
   const conformed = [];
   const rejects = [];
   const seenSignatures = new Set(); // per-request duplicate guard
   // TODO(production): cross-request idempotency (same file re-uploaded)
   // needs a persisted signature store or an idempotency key from the caller.
   const kinds = { new: 0, returning: 0, existing: 0 };
-  // Same member repeated in one request: the crosswalk already holds
+  // Same subject repeated in one request: the crosswalk already holds
   // today's hash after the first row, so repeats are 'existing' without
-  // re-running the 8-hash lookup per row.
-  const memberGifCache = new Map();
+  // re-running the 8-hash lookup per row. Cache is per namespace.
+  const gifCache = new Map();
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i] || {};
     const reject = (reason) => rejects.push({ index: i, reason });
-    let memberKey = row.member_key;
-    if (typeof memberKey === 'string') memberKey = memberKey.trim();
-    if (memberKey === '' || memberKey === null || memberKey === undefined) {
-      reject('missing member_key');
-      continue;
+    const values = {};
+    let subjectError = null;
+    for (const spec of specs) {
+      const extracted = engine.subjectKeyValue(row, spec);
+      if (extracted.error) { subjectError = extracted.error; break; }
+      values[spec.name] = extracted.value;
     }
-    // Objects/arrays would all hash identically and merge distinct members.
-    if ((typeof memberKey !== 'string' && typeof memberKey !== 'number') ||
-        (typeof memberKey === 'number' && !Number.isFinite(memberKey))) {
-      reject('invalid member_key');
+    if (subjectError) {
+      reject(subjectError);
       continue;
     }
     const amount = engine.parseAmount(row.amount);
@@ -240,35 +248,39 @@ async function processRows(rows, dateStr, masterSecret, store) {
     const timeKey = timeMatch
       ? ('0' + timeMatch[1]).slice(-2) + ':' + timeMatch[2]
       : String(row.event_at || '');
-    const signature = JSON.stringify([String(memberKey), eventType, amount, eventDate, timeKey]);
+    const signature = JSON.stringify(specs.map((spec) => values[spec.name])
+      .concat([eventType, amount, eventDate, timeKey]));
     if (seenSignatures.has(signature)) {
       reject('duplicate row');
       continue;
     }
     seenSignatures.add(signature);
 
-    let reg;
-    const cacheKey = String(memberKey);
-    if (memberGifCache.has(cacheKey)) {
-      reg = { gif: memberGifCache.get(cacheKey), kind: 'existing' };
-    } else {
-      reg = await coRegister(store, dateStr, memberKey, masterSecret);
-      memberGifCache.set(cacheKey, reg.gif);
-    }
-    kinds[reg.kind]++;
-
     // transform (reader): name/phone deleted, quasi-identifiers
-    // generalized, member_key present only as the gif pseudonym.
+    // generalized, subject keys present only as token pseudonyms.
     // TODO(production): split into a separate Lambda/IAM role that receives
     // daily_hash payloads and never sees plaintext or salts.
-    conformed.push({
-      gif: reg.gif,
+    const out = {};
+    for (const spec of specs) {
+      const cacheKey = spec.name + '\u0000' + values[spec.name];
+      let reg;
+      if (gifCache.has(cacheKey)) {
+        reg = { gif: gifCache.get(cacheKey), kind: 'existing' };
+      } else {
+        reg = await coRegister(store, dateStr, values[spec.name],
+          masterSecret, spec.name);
+        gifCache.set(cacheKey, reg.gif);
+      }
+      kinds[reg.kind]++;
+      out[spec.target] = reg.gif;
+    }
+    conformed.push(Object.assign(out, {
       age_band: engine.ageBand(row.birth_date),
       region_coarse: engine.regionCoarse(row.region_detail),
       event_type: eventType,
       amount,
       event_date: eventDate
-    });
+    }));
   }
 
   // Retention: entries older than the return window are deleted so a leak
@@ -283,6 +295,7 @@ async function processRows(rows, dateStr, masterSecret, store) {
       conformedTotal: conformed.length,
       rejectTotal: rejects.length,
       registrations: kinds,
+      subjectKeys: specs.map((spec) => spec.name),
       crosswalkPruned: pruned
     }
   };
@@ -346,11 +359,21 @@ exports.handler = async (event) => {
   if (!isValidDateStr(date)) {
     return jsonResponse(400, { error: 'date must be YYYY-MM-DD', code: 'INVALID_DATE' });
   }
+  let subjectKeys;
+  if (payload && payload.subjectKeys !== undefined) {
+    try {
+      subjectKeys = engine.normalizeSubjectKeys(payload.subjectKeys);
+    } catch (e) {
+      return jsonResponse(400, {
+        error: 'invalid subjectKeys: ' + e.message, code: 'INVALID_SUBJECT_KEYS'
+      });
+    }
+  }
 
   try {
     const { secret, source } = await loadMasterSecret();
-    const result = await processRows(rows, date, secret, crosswalk);
-    // Counts only — never log rows, member_keys, hashes, or gifs.
+    const result = await processRows(rows, date, secret, crosswalk, subjectKeys);
+    // Counts only — never log rows, subject-key values, hashes, or gifs.
     console.log(
       'pseudonymize: date=' + date +
       ' conformed=' + result.stats.conformedTotal +

@@ -159,7 +159,9 @@
       '<span>' + esc(e.description) + '</span><div style="margin-top:6px">' + cols + '</div></div>';
   }).join('') +
     '<div class="ontology-card"><b>Relation</b><span>Member —performs→ Event. ' +
-    'In L2 the join key is the gif pseudonym; the plaintext member_key never leaves L1.</span></div>';
+    'In L2 the join key is the gif pseudonym; the plaintext subject key never leaves L1. ' +
+    'member_key is only this schema\'s subject key — policy can assign that role to any ' +
+    'identifier column or combination.</span></div>';
 
   /* ---------- Timeline ---------- */
   var KIND_LABEL = {
@@ -303,7 +305,8 @@
     s.rejectTotal + ' rejected. Nothing is silently dropped.</p></div>' +
     '<div><h3>Policy checks</h3><ul class="check-list">' +
     '<li class="blocked"><code>name</code>, <code>phone</code> blocked at the boundary (deleted in L1)</li>' +
-    '<li><code>member_key</code> crosses only as <code>gif</code> pseudonym</li>' +
+    '<li>Subject key <code>member_key</code> crosses only as <code>gif</code> pseudonym ' +
+    '(any identifier column can be the subject key)</li>' +
     '<li><code>birth_date</code> → age band, <code>region_detail</code> → province/city</li>' +
     '<li>Crosswalk retention enforced: ' + s.prunedTotal +
     ' expired entries pruned over 14 days</li>' +
@@ -328,13 +331,21 @@
 
   function setStatus(html) { statusBox.innerHTML = html; }
 
-  function showTable(headers, tableRows, sourceLabel) {
+  function showTable(headers, tableRows, sourceLabel, opts) {
+    opts = opts || {};
     candidatesBox.innerHTML = '';
     var classification = headers.map(function (h) { return E.classifyColumn(h); });
     var classRows = classification.map(function (c) {
+      // Any column can be chosen as (part of) the subject key; columns
+      // whose policy is tokenize start checked.
+      var check = opts.hideRun ? '' :
+        '<td><input type="checkbox" class="subject-check" data-col="' + esc(c.column) +
+        '"' + (c.treatment === 'tokenize' ? ' checked' : '') +
+        ' aria-label="Use ' + esc(c.column) + ' as subject key"></td>';
       return '<tr><td><code>' + esc(c.column) + '</code></td><td>' + esc(c.concept) +
         '</td><td>' + badge(c.sensitivity) +
-        '</td><td><span class="badge badge-treatment">' + esc(c.treatment) + '</span></td></tr>';
+        '</td><td><span class="badge badge-treatment">' + esc(c.treatment) + '</span></td>' +
+        check + '</tr>';
     }).join('');
     var preview = tableRows.slice(0, 8);
     var previewHtml = '<table class="preview"><tr>' +
@@ -344,16 +355,119 @@
           return '<td>' + esc(r[h]) + '</td>';
         }).join('') + '</tr>';
       }).join('') + '</table>';
+    var runControls = opts.hideRun ? '' :
+      '<div class="run-controls">' +
+      '<label class="composite-label"><input type="checkbox" id="ingest-composite"> ' +
+      'Combine checked columns into one composite subject key</label>' +
+      '<button type="button" id="ingest-run">Run through the boundary 실행</button>' +
+      '<p class="hint">Checked columns become subject keys (each with its own crosswalk ' +
+      'namespace), whatever their proposed policy was. Unchecked columns follow their ' +
+      'policy: delete drops, generalize bands, normalize/keep passes cleaned, ' +
+      '<b>review is held</b> — never silently passed through. A date column drives ' +
+      'daily salt rotation and the 7-day return window; without one, rows run as a ' +
+      'single batch.</p></div><div id="ingest-run-result"></div>';
     resultBox.innerHTML =
       '<h3 style="margin-top:18px">' + esc(sourceLabel) + ' — ' + tableRows.length +
       ' rows × ' + headers.length + ' columns</h3>' +
       '<div class="quality-grid"><div><h3>Proposed classification (ontology · governance)</h3>' +
-      '<table class="plain"><tr><th>Column</th><th>Concept</th><th>Sensitivity</th><th>Policy</th></tr>' +
+      '<table class="plain"><tr><th>Column</th><th>Concept</th><th>Sensitivity</th><th>Policy</th>' +
+      (opts.hideRun ? '' : '<th>Subject key</th>') + '</tr>' +
       classRows + '</table>' +
       '<p class="hint">Name-pattern proposal only — a human confirms before policies attach. ' +
-      'Unknown columns default to <b>review</b>, never to silent pass-through.</p></div>' +
+      'Unknown columns default to <b>review</b>, never to silent pass-through. ' +
+      'The subject key is a policy choice, not a fixed column: any identifier ' +
+      '(member_key here, event_id in the USGS preset, a bike id, a building name) ' +
+      'can play that role.</p>' + runControls + '</div>' +
       '<div><h3>Preview (first ' + preview.length + ' rows)</h3>' +
       '<div class="preview-scroll">' + previewHtml + '</div></div></div>';
+
+    if (!opts.hideRun) {
+      $('ingest-run').addEventListener('click', function () {
+        runIngested(headers, tableRows);
+      });
+    }
+  }
+
+  function runIngested(headers, tableRows) {
+    var out = $('ingest-run-result');
+    var checked = Array.prototype.slice
+      .call(resultBox.querySelectorAll('.subject-check'))
+      .filter(function (box) { return box.checked; })
+      .map(function (box) { return box.getAttribute('data-col'); });
+    var composite = $('ingest-composite') && $('ingest-composite').checked;
+    var subjectKeys;
+    if (!checked.length) {
+      subjectKeys = []; // no tokenization: delete/generalize/hold only
+    } else if (composite && checked.length > 1) {
+      subjectKeys = [{ name: checked.join('+'), columns: checked,
+        target: 'subject_token' }];
+    } else {
+      subjectKeys = checked.map(function (col) {
+        return { name: col, columns: [col], target: col + '_token' };
+      });
+    }
+    var run;
+    try {
+      if (checked.length) {
+        run = E.runIngestedPipeline(headers, tableRows,
+          { subjectKeys: subjectKeys });
+      } else {
+        // No subject key selected: tokenize-policy columns are held
+        // for review instead of crossing in plaintext.
+        var policies = {};
+        headers.forEach(function (h) {
+          if (E.classifyColumn(h).treatment === 'tokenize') {
+            policies[h] = { treatment: 'review' };
+          }
+        });
+        run = E.runIngestedPipeline(headers, tableRows,
+          { subjectKeys: [], columnPolicies: policies });
+      }
+    } catch (err) {
+      out.innerHTML = '<div class="err"><b>Run failed:</b> ' + esc(err.message) + '</div>';
+      return;
+    }
+    var st = run.stats;
+    var tokenStats = st.subjectKeys.map(function (k) {
+      return '<span class="day-stat">' + esc(k.name) + ' → <code>' + esc(k.target) +
+        '</code> <b>' + k.distinctTokens + ' tokens</b></span>';
+    }).join('');
+    var rejectNote = st.rejectTotal
+      ? 'Rejected ' + st.rejectTotal + ' (' + Object.keys(st.rejectReasons).map(
+          function (r) { return esc(r) + ' ×' + st.rejectReasons[r]; }).join(', ') + ').'
+      : 'No rejected rows.';
+    var modeNote = st.singleBatch
+      ? 'No date column found: ran as a single batch (one salt, no window).'
+      : 'Daily processing by <code>' + esc(st.dateColumn) + '</code>: ' +
+        st.dayCount + ' day(s), ' + esc(st.firstDate) + ' → ' + esc(st.lastDate) +
+        ', 7-day return window, ' + st.prunedTotal + ' crosswalk entries pruned.';
+    var heldNote = st.heldColumns.length
+      ? ' Held for review (dropped): ' +
+        st.heldColumns.map(function (c) { return '<code>' + esc(c) + '</code>'; }).join(', ') + '.'
+      : '';
+    var conformedHeaders = run.conformed.length
+      ? Object.keys(run.conformed[0]) : [];
+    var conformedPreview = run.conformed.slice(0, 8).map(function (r) {
+      return '<tr>' + conformedHeaders.map(function (h) {
+        return '<td>' + esc(r[h]) + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+    out.innerHTML =
+      '<h3 style="margin-top:16px">Boundary result — conformed output</h3>' +
+      '<div class="usgs-stats">' +
+      '<span class="day-stat">Raw rows <b>' + st.rawTotal + '</b></span>' +
+      '<span class="day-stat">Conformed <b>' + st.conformedTotal + '</b></span>' +
+      '<span class="day-stat">Rejected <b>' + st.rejectTotal + '</b></span>' +
+      tokenStats + '</div>' +
+      '<p class="hint">' + modeNote + ' ' + rejectNote + heldNote + '</p>' +
+      (run.conformed.length
+        ? '<div class="preview-scroll"><table class="preview"><tr>' +
+          conformedHeaders.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+          '</tr>' + conformedPreview + '</table></div>' +
+          '<p class="hint">First ' + Math.min(8, run.conformed.length) +
+          ' conformed rows. Plaintext subject-key values never appear here — ' +
+          'only tokens.</p>'
+        : '<p class="hint">No conformed rows.</p>');
   }
 
   var MAX_INGEST_CHARS = 2 * 1024 * 1024; // matches fetch-proxy cap
@@ -594,7 +708,8 @@
       '<span class="day-stat">Rejected <b>' + st.rejectTotal + '</b></span>' +
       '<span class="day-stat">5° grid cells <b>' + st.coordGrids + '</b></span>' +
       '<span class="day-stat">Networks (net) <b>' + st.nets + '</b></span></div>' +
-      '<p class="hint"><code>event_id</code> tokenized, <code>place</code> · <code>url</code> ' +
+      '<p class="hint"><code>event_id</code> is this preset\'s subject key, tokenized ' +
+      'through the same generic pipeline; <code>place</code> · <code>url</code> ' +
       'deleted at the boundary, coordinates generalized to a 5° grid, exact time to ' +
       'day + hour, <code>mag</code> to a band.' + rejectNote + '</p>' +
       '<p class="hint">지진 데이터는 개인정보가 아닙니다. 이 프리셋은 실제 오픈데이터로 ' +
@@ -613,7 +728,8 @@
 
   function renderUsgsRows(rows, sourceKind, fetchedLabel) {
     showTable(E.USGS_HEADERS, rows,
-      sourceKind === 'snapshot' ? 'USGS snapshot (offline fallback)' : 'USGS live feed');
+      sourceKind === 'snapshot' ? 'USGS snapshot (offline fallback)' : 'USGS live feed',
+      { hideRun: true });
     var transformed = E.transformUsgsRows(rows);
     resultBox.insertAdjacentHTML('beforeend',
       usgsStatsHtml(transformed, sourceKind, fetchedLabel));

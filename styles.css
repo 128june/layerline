@@ -152,6 +152,9 @@ textarea { font-family: ui-monospace, Consolas, monospace; margin-bottom: 8px; }
 .ingest-status .err { background: #fff1f1; border: 1px solid #ffc9c9; border-radius: 10px; padding: 12px 16px; }
 .ingest-status .ok { background: #e9f7ee; border: 1px solid #b7e4c7; border-radius: 10px; padding: 12px 16px; }
 .candidate { display: inline-block; margin: 10px 8px 0 0; }
+.run-controls { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.composite-label { font-size: 14px; display: flex; gap: 6px; align-items: center; }
+.subject-check { width: 16px; height: 16px; }
 .preview-scroll { overflow-x: auto; margin-top: 14px; }
 table.preview { border-collapse: collapse; font-size: 13px; }
 table.preview th, table.preview td { border: 1px solid var(--line); padding: 5px 9px; text-align: left;

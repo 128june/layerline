@@ -93,6 +93,28 @@ function row(memberKey, eventAt) {
     assert.ok(!JSON.stringify(body).includes('홍길동'));
   });
 
+  await checkAsync('subject key is a policy choice: bike_id, own namespace', async () => {
+    const store = new _internals.InMemoryCrosswalkStore();
+    const bikeRow = Object.assign(row(1001, '2026-12-01T10:00:00+09:00'),
+      { bike_id: '1001' });
+    const asMember = await _internals.processRows(
+      [bikeRow], '2026-12-01', null, store);
+    const asBike = await _internals.processRows(
+      [bikeRow], '2026-12-01', null, store,
+      [{ name: 'bike_id', columns: ['bike_id'], target: 'bike_token' }]);
+    // Same plaintext value, different namespace -> different token.
+    assert.ok(asBike.conformed[0].bike_token);
+    assert.notStrictEqual(asBike.conformed[0].bike_token, asMember.conformed[0].gif);
+    assert.ok(!('bike_id' in asBike.conformed[0]));
+    assert.deepStrictEqual(asBike.stats.subjectKeys, ['bike_id']);
+    const bad = await handler({
+      httpMethod: 'POST',
+      body: JSON.stringify({ rows: [], date: '2026-12-01',
+        subjectKeys: [{ columns: [] }] })
+    });
+    assert.strictEqual(bad.statusCode, 400);
+  });
+
   console.log('\nAll ' + passed + ' checks passed.');
 })().catch((err) => {
   console.error(err);

@@ -76,7 +76,8 @@ fetch 주체(우리 서버)에게도 적용된다는 점도 유의한다.
 ```
 POST { "rows": [{member_key, name, phone, birth_date, region_detail,
                  event_type, amount, event_at}, ...],
-       "date": "2026-12-01" }
+       "date": "2026-12-01",
+       "subjectKeys": [{name, columns, target}] }  // 선택, 기본 member_key→gif
 → 200 { date, conformed: [{gif, age_band, region_coarse, event_type,
                            amount, event_date}, ...],
         rejects: [{index, reason}, ...], stats, meta }
@@ -85,11 +86,14 @@ POST { "rows": [{member_key, name, phone, birth_date, region_detail,
 - 엔진 재사용: `../../engine.js`를 그대로 `require`한다(복사본 없음).
   해시(HMAC), 금액/날짜 파싱, 범주화, 복귀 윈도우(7일) 상수를 공유한다.
   패키징 시 이 상대 경로가 zip 안에 유지돼야 한다(아래 참조).
-- co-register(writer): `daily_hash = HMAC(salt_D, member_key)`,
+- subject key는 정책 선택이다: 식별자 컬럼(또는 컬럼 조합)이면 무엇이든
+  될 수 있고, subject key마다 crosswalk 네임스페이스가 분리된다
+  (네임스페이스가 해시 입력에 포함됨). 샘플 기본값은 `member_key`→gif.
+- co-register(writer): `daily_hash = HMAC(salt_D, namespace + subject value)`,
   오늘~7일 전 salt로 crosswalk(`daily_hash → gif`)를 조회해 같은 gif를
   재사용하고, 없으면 무작위 UUID gif를 발급한다.
 - transform(reader): `name`/`phone` 삭제, `birth_date`/`region_detail`
-  범주화, `member_key`는 gif로만 통과. rejects에는 평문 행을 되돌려
+  범주화, subject key는 토큰으로만 통과. rejects에는 평문 행을 되돌려
   주지 않고 `{index, reason}`만 담는다. 로그에도 행/키/해시를 남기지
   않는다.
 - 프론트에서는 아직 호출하지 않는다. `config.js`의

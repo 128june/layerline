@@ -63,6 +63,19 @@ Around the pipeline:
   parsed), paste CSV/TSV/JSON, or upload a file. Columns get a proposed
   sensitivity classification ready for policy attachment. Unknown columns
   default to **review**, never silent pass-through.
+- **Live open-data preset (USGS).** One button — "지금 입수: USGS 지진 피드" —
+  fetches the [USGS earthquake feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson)
+  (last 7 days, updated every minute, no API key, CORS-open) and runs the
+  real rows through the same boundary: `event_id` tokenized, `place`/`url`
+  deleted, precise coordinates generalized to a 5° grid, exact time to a
+  day + hour bucket, magnitude to a band. The dot scene switches to the
+  live data (place/url satellites dissolve, dots gather by reporting
+  network, magnitude-band × day mart); statistics cover every row while
+  dots are capped at the latest 800, stated in the caption. If the fetch
+  fails, an embedded 400-row snapshot (`usgs-snapshot.js`) takes over and
+  is badged as an offline snapshot. Earthquake data is **not** personal
+  data — the preset demonstrates the pipeline structure on live open data.
+  Data: U.S. Geological Survey (USGS), US public domain.
 
 ## Design decisions
 
@@ -95,18 +108,26 @@ and malformed rows for the quality report.
 
 ```sh
 node test/engine.test.js
+node test/usgs.test.js
 ```
 
-16 checks: SHA-256/HMAC known vectors, same-`gif` continuity, return
+22 engine checks: SHA-256/HMAC known vectors, same-`gif` continuity, return
 inside/outside the 7-day window, window boundary (day+7 vs day+8),
 idempotent rerun, plaintext absence in conformed output, generalization,
-quality rejects with reasons, crosswalk pruning, ingestion parsers and the
-column classifier.
+quality rejects with reasons, crosswalk pruning, ingestion parsers
+(including duplicate-header and quote edge cases) and the column
+classifier (including substring false-positive guards).
+7 USGS preset checks: classifier policy for every feed column, GeoJSON
+conversion, boundary transform (tokenize/delete/generalize, rejects with
+reasons, no `place`/`url`/precise-coordinate leakage), magnitude/depth/
+coordinate-grid boundaries, mart totals, the 800-dot cap, and the embedded
+offline snapshot transforming cleanly.
 
-Backend skeleton tests (SSRF guard etc.):
+Backend tests (SSRF guard, pseudonymize skeleton):
 
 ```sh
 node backend/fetch-proxy/fetch-proxy.test.js
+node backend/pseudonymize/pseudonymize.test.js
 ```
 
 ## Repository layout
@@ -118,7 +139,11 @@ node backend/fetch-proxy/fetch-proxy.test.js
   report, ingestion panel
 - `dots.js` — hero dot visualization: one dot per raw row, identifier dots
   dissolve at the boundary, same-gif dots form shapes, shapes settle into
-  the age × region mart heatmap; cumulative to the scrubber day
+  the age × region mart heatmap; cumulative to the scrubber day. The USGS
+  preset swaps in a second scene (network shapes, magnitude × day mart)
+  and back without losing the sample day
+- `usgs-snapshot.js` — embedded 400-row USGS snapshot for the preset's
+  offline fallback (source and fetch time in the file header)
 - `config.js` — frontend endpoints (`fetchProxyEndpoint`,
   `pseudonymizeEndpoint`); empty means browser-direct fetch fallback
 - `amplify.yml` — Amplify Hosting static deployment config
@@ -127,14 +152,16 @@ node backend/fetch-proxy/fetch-proxy.test.js
   re-validation, size and timeout limits)
 - `backend/pseudonymize/` — Lambda skeleton for the pseudonymization API
   (salt from Secrets Manager, crosswalk in DynamoDB — stubbed, see its README)
-- `test/engine.test.js` — engine tests
+- `test/engine.test.js` — engine tests; backend tests live next to
+  their Lambdas (`*.test.js`)
 
 ## Deploy (checklist for the AWS account owner)
 
 Nothing here has been deployed yet; these are the steps to run with your own
 AWS account.
 
-1. **GitHub**: create a public repository, push this folder as the repo root.
+1. **GitHub**: public repository `128june/layerline` holds this folder
+   as the repo root.
 2. **Amplify Hosting**: connect the repo in the Amplify console (or use the
    AWS Agent Toolkit Amplify skill — keep the session/output as hackathon
    evidence). `amplify.yml` deploys the static files as-is; confirm the

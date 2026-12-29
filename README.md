@@ -160,12 +160,21 @@ reasons, no `place`/`url`/precise-coordinate leakage), magnitude/depth/
 coordinate-grid boundaries, mart totals, the 800-dot cap, and the embedded
 offline snapshot transforming cleanly.
 
-Backend tests (SSRF guard, pseudonymize skeleton):
+Backend tests (SSRF guard, boundary, storage API):
 
 ```sh
 node backend/fetch-proxy/fetch-proxy.test.js
 node backend/pseudonymize/pseudonymize.test.js
+node backend/api/api.test.js
 ```
+
+8 storage-API checks: original stored byte-for-byte (including
+non-UTF-8 bytes via base64) and immutable, crosswalk persistence
+across runs with window expiry, run list/detail serving mart only,
+reprocess re-deriving from the stored original, ingest/serve mode
+separation (serve path never touches the raw store), input
+validation, server/browser pipeline parity, and the DynamoDB/S3
+adapter contracts (conditional puts, TTL, `IfNoneMatch`).
 
 ## Repository layout
 
@@ -181,39 +190,49 @@ node backend/pseudonymize/pseudonymize.test.js
   and back without losing the sample day
 - `usgs-snapshot.js` — embedded 400-row USGS snapshot for the preset's
   offline fallback (source and fetch time in the file header)
-- `config.js` — frontend endpoints (`fetchProxyEndpoint`,
-  `pseudonymizeEndpoint`); empty means browser-direct fetch fallback
+- `config.js` — frontend endpoints (`fetchProxyEndpoint`, `apiEndpoint`,
+  `serveApiEndpoint`, `pseudonymizeEndpoint`); empty means browser mode
+  (direct fetch fallback, nothing stored)
 - `amplify.yml` — Amplify Hosting static deployment config
 - `backend/fetch-proxy/` — Lambda that fetches ingestion URLs server-side
   (SSRF-guarded: scheme allowlist, private/metadata IP blocking, redirect
   re-validation, size and timeout limits)
-- `backend/pseudonymize/` — Lambda skeleton for the pseudonymization API
-  (salt from Secrets Manager, crosswalk in DynamoDB — stubbed, see its README)
+- `backend/api/` — storage API Lambda, deployed twice with different
+  IAM roles: ingest mode stores originals byte-for-byte in a raw S3
+  bucket and derives conformed/mart output; serve mode reads mart +
+  run metadata only and has no raw access at all
+- `backend/pseudonymize/` — sample-schema pseudonymization API
+  (salt from Secrets Manager, crosswalk in DynamoDB with TTL)
+- `backend/shared/` — boundary logic and storage adapters shared by
+  the Lambdas; `backend/iam/` — least-privilege role/bucket policies
 - `test/engine.test.js` — engine tests; backend tests live next to
   their Lambdas (`*.test.js`)
 
-## Deploy (checklist for the AWS account owner)
+## Deploy
 
-Nothing here has been deployed yet; these are the steps to run with your own
-AWS account.
+The front end is live at **https://layerline.amplify.app** (Amplify
+Hosting, ap-southeast-2 — the free plan does not offer Seoul; main
+pushes auto-deploy). `amplify.yml` mirrors the verified console build
+settings (install `true`, build = engine+USGS tests, output `.`).
 
-1. **GitHub**: public repository `128june/layerline` holds this folder
-   as the repo root.
-2. **Amplify Hosting**: connect the repo in the Amplify console (or use the
-   AWS Agent Toolkit Amplify skill — keep the session/output as hackathon
-   evidence). `amplify.yml` deploys the static files as-is; confirm the
-   public URL loads and the demo works end to end.
-3. **Fetch-proxy Lambda**: deploy `backend/fetch-proxy/` (Node.js runtime),
-   put it behind an API Gateway HTTP API or a Lambda function URL, then set
-   `fetchProxyEndpoint` in `config.js` and redeploy. Verify a CORS-blocked
-   sample URL now ingests, and that private-IP URLs are rejected.
-4. **Pseudonymize Lambda** (optional for the demo, required for the
-   production story): deploy `backend/pseudonymize/`, create the DynamoDB
-   crosswalk table and the Secrets Manager salt entry per
-   `backend/README.md`, set `pseudonymizeEndpoint` in `config.js`.
-5. **Cost guardrails**: set an AWS Budgets alert; everything is sized for
-   free-tier usage (see the article draft for the estimate).
-6. **Submission package**: public URL, repo link, 3-minute demo video,
+The backend is implemented but **not yet deployed**; until the
+endpoints are set in `config.js` the app runs in browser mode and
+stores nothing. Remaining steps for the AWS account owner, detailed
+in `backend/README.md`:
+
+1. Create raw/mart S3 buckets (Block Public Access, SSE, versioning,
+   raw bucket policy), DynamoDB crosswalk (TTL) + runs tables, and
+   the Secrets Manager master secret.
+2. Deploy `backend/api/` twice — ingest role and serve role per
+   `backend/iam/` — plus `backend/fetch-proxy/` and optionally
+   `backend/pseudonymize/`, behind API Gateway or Function URLs.
+3. Set `apiEndpoint` / `serveApiEndpoint` / `fetchProxyEndpoint` in
+   `config.js` and push; verify stored runs appear in Step 3 and a
+   CORS-blocked URL ingests while private-IP URLs are rejected.
+4. **Cost guardrails**: AWS Budgets alert is set; everything is sized
+   for free-tier usage (Secrets Manager ~US$0.40/month is the first
+   non-free item).
+5. **Submission package**: public URL, repo link, 3-minute demo video,
    English article (500+ words incl. operating cost), workplace-efficiency
    tag, Agent Toolkit evidence.
 
@@ -221,8 +240,11 @@ AWS account.
 
 - Salts/gifs are deterministic in the browser demo; production holds keys in
   KMS/Secrets Manager and issues random UUID gifs.
-- The boundary runs in the browser for the demo; production runs it as
-  Lambda, with S3 raw storage and DynamoDB metadata/crosswalk.
+- The boundary runs in the browser until the storage API endpoints are
+  configured; the Lambda implementation (raw originals byte-for-byte in
+  a dedicated S3 bucket, conformed/mart in a second bucket, DynamoDB
+  crosswalk with TTL + run metadata, ingest/serve IAM separation) is
+  implemented and tested locally but not yet deployed.
 - Ingestion fetch is browser-side until `fetchProxyEndpoint` is configured,
   so CORS can block it; the UI says so instead of failing silently.
 - Sample data is synthetic. No real personal data is used anywhere.

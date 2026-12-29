@@ -3,9 +3,13 @@
   'use strict';
   var E = window.LayerlineEngine;
   var CONFIG = window.LAYERLINE_CONFIG || {};
+  var tSample0 = performance.now();
   var rows = E.generateSampleData();
+  var tSample1 = performance.now();
   var result = E.runPipeline(rows);
+  var tSample2 = performance.now();
   var mart = E.martAggregates(result.conformed);
+  var tSample3 = performance.now();
   // Shared with dots.js so the sample pipeline runs once per page load.
   window.LayerlineDemo = { rows: rows, result: result, mart: mart };
 
@@ -21,6 +25,82 @@
   function badge(sensitivity) {
     return '<span class="badge badge-' + esc(sensitivity) + '">' + esc(sensitivity) + '</span>';
   }
+
+  /* ---------- Run info panel (실행 정보) ----------
+     How the current data was ingested and how long each stage took.
+     Timings are measured in this browser with performance.now(). */
+  var runInfo = null;
+  function fmtMs(ms) {
+    if (ms === null || ms === undefined) return '—';
+    return (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + ' ms';
+  }
+  function fmtBytes(n) {
+    if (n === null || n === undefined) return '—';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB (' + n + ' B)';
+    return (n / (1024 * 1024)).toFixed(2) + ' MiB (' + n + ' B)';
+  }
+  function utf8Bytes(text) {
+    return typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(text).length : text.length;
+  }
+  function renderRunInfo() {
+    var box = $('run-info');
+    if (!box || !runInfo) return;
+    var r = runInfo;
+    var stages = [
+      ['fetch 입수', r.tFetch], ['parse 파싱', r.tParse],
+      ['classify 분류', r.tClassify], ['pseudonymize 가명처리', r.tPseudonymize],
+      ['mart 마트 집계', r.tMart]
+    ].filter(function (x) { return x[1] !== null && x[1] !== undefined; })
+      .map(function (x) { return esc(x[0]) + ' <b>' + fmtMs(x[1]) + '</b>'; }).join(' · ');
+    var total = [r.tFetch, r.tParse, r.tClassify, r.tPseudonymize, r.tMart]
+      .reduce(function (a, b) { return a + (b || 0); }, 0);
+    function row(k, v) {
+      return '<tr><th>' + esc(k) + '</th><td>' + v + '</td></tr>';
+    }
+    box.innerHTML = '<div class="run-info"><h3>실행 정보 · Run info</h3>' +
+      '<div class="table-scroll"><table class="plain run-info-table">' +
+      row('출처 Source', esc(r.source || '—') +
+        (r.sourceUrl ? '<br><code>' + esc(r.sourceUrl) + '</code>' : '')) +
+      row('입수 시각 Ingested at', esc(r.ingestedAt || '—')) +
+      row('원본 크기 Original size', fmtBytes(r.rawBytes)) +
+      row('행 × 열 Rows × columns',
+        (r.rowCount === undefined ? '—' : r.rowCount) + ' × ' +
+        (r.colCount === undefined ? '—' : r.colCount)) +
+      row('단계별 소요 Stage timings', stages +
+        (stages ? '<br>합계 Total <b>' + fmtMs(total) + '</b>' : '—')) +
+      row('입력 → conformed → 거부',
+        r.conformed === undefined ? '아직 실행 전 (분류 단계)' :
+          r.rowCount + ' → <b>' + r.conformed + '</b> → ' + r.rejected) +
+      row('Distinct gif / tokens',
+        r.distinctTokens === undefined ? '—' : '<b>' + r.distinctTokens + '</b>') +
+      row('원본 SHA-256', r.sha256 ? '<code>' + esc(r.sha256) + '</code>' : '—') +
+      row('저장 상태 Storage', esc(r.storage || '브라우저 모드 (저장 안 됨)')) +
+      '</table></div></div>';
+  }
+  function setRunInfo(patch) {
+    runInfo = Object.assign({}, runInfo || {}, patch);
+    renderRunInfo();
+  }
+  // Baseline: the built-in 14-day sample run, measured at page load.
+  (function () {
+    var sampleJson = JSON.stringify(rows);
+    setRunInfo({
+      source: '내장 샘플 (14일 회원 이벤트, 기준선 실행)',
+      ingestedAt: new Date().toLocaleString('ko-KR'),
+      rawBytes: utf8Bytes(sampleJson),
+      rowCount: result.stats.rawTotal,
+      colCount: E.COLUMNS.length,
+      tFetch: null, tParse: tSample1 - tSample0, tClassify: null,
+      tPseudonymize: tSample2 - tSample1, tMart: tSample3 - tSample2,
+      conformed: result.stats.conformedTotal,
+      rejected: result.stats.rejectTotal,
+      distinctTokens: result.stats.distinctGifs,
+      sha256: E.sha256Hex(sampleJson),
+      storage: '브라우저 모드 (내장 샘플, 저장 안 됨)'
+    });
+  })();
 
   /* ---------- Hero stat chips ---------- */
   var s = result.stats;
@@ -334,7 +414,25 @@
   function showTable(headers, tableRows, sourceLabel, opts) {
     opts = opts || {};
     candidatesBox.innerHTML = '';
+    var tClassify0 = performance.now();
     var classification = headers.map(function (h) { return E.classifyColumn(h); });
+    var tClassify = performance.now() - tClassify0;
+    setRunInfo({
+      source: (opts.raw && opts.raw.source) || sourceLabel,
+      sourceUrl: (opts.raw && opts.raw.sourceUrl) || '',
+      ingestedAt: new Date().toLocaleString('ko-KR'),
+      rawBytes: opts.raw && typeof opts.raw.text === 'string'
+        ? utf8Bytes(opts.raw.text) : undefined,
+      rowCount: tableRows.length, colCount: headers.length,
+      tFetch: opts.tFetch !== undefined ? opts.tFetch : null,
+      tParse: opts.tParse !== undefined ? opts.tParse : null,
+      tClassify: tClassify, tPseudonymize: null, tMart: null,
+      conformed: undefined, rejected: undefined, distinctTokens: undefined,
+      sha256: opts.raw && typeof opts.raw.text === 'string'
+        ? E.sha256Hex(opts.raw.text) : '',
+      storage: CONFIG.apiEndpoint
+        ? '백엔드 저장 대기 (실행 후 저장)' : '브라우저 모드 (저장 안 됨)'
+    });
     var classRows = classification.map(function (c) {
       // Any column can be chosen as (part of) the subject key; columns
       // whose policy is tokenize start checked.
@@ -370,9 +468,9 @@
       '<h3 style="margin-top:18px">' + esc(sourceLabel) + ' — ' + tableRows.length +
       ' rows × ' + headers.length + ' columns</h3>' +
       '<div class="quality-grid"><div><h3>Proposed classification (ontology · governance)</h3>' +
-      '<table class="plain"><tr><th>Column</th><th>Concept</th><th>Sensitivity</th><th>Policy</th>' +
+      '<div class="table-scroll"><table class="plain classify"><tr><th>Column</th><th>Concept</th><th>Sensitivity</th><th>Policy</th>' +
       (opts.hideRun ? '' : '<th>Subject key</th>') + '</tr>' +
-      classRows + '</table>' +
+      classRows + '</table></div>' +
       '<p class="hint">Name-pattern proposal only — a human confirms before policies attach. ' +
       'Unknown columns default to <b>review</b>, never to silent pass-through. ' +
       'The subject key is a policy choice, not a fixed column: any identifier ' +
@@ -383,12 +481,12 @@
 
     if (!opts.hideRun) {
       $('ingest-run').addEventListener('click', function () {
-        runIngested(headers, tableRows);
+        runIngested(headers, tableRows, opts.raw || null);
       });
     }
   }
 
-  function runIngested(headers, tableRows) {
+  function runIngested(headers, tableRows, raw) {
     var out = $('ingest-run-result');
     var checked = Array.prototype.slice
       .call(resultBox.querySelectorAll('.subject-check'))
@@ -407,6 +505,8 @@
       });
     }
     var run;
+    var policies;
+    var tRun0 = performance.now();
     try {
       if (checked.length) {
         run = E.runIngestedPipeline(headers, tableRows,
@@ -414,7 +514,7 @@
       } else {
         // No subject key selected: tokenize-policy columns are held
         // for review instead of crossing in plaintext.
-        var policies = {};
+        policies = {};
         headers.forEach(function (h) {
           if (E.classifyColumn(h).treatment === 'tokenize') {
             policies[h] = { treatment: 'review' };
@@ -427,7 +527,22 @@
       out.innerHTML = '<div class="err"><b>Run failed:</b> ' + esc(err.message) + '</div>';
       return;
     }
+    var tPseudonymize = performance.now() - tRun0;
+    var tMart0 = performance.now();
+    var martGroups = {};
+    run.conformed.forEach(function (r) {
+      var k = Object.keys(r).slice(0, 2).map(function (h) { return r[h]; }).join('|');
+      martGroups[k] = (martGroups[k] || 0) + 1;
+    });
+    var tMart = performance.now() - tMart0;
     var st = run.stats;
+    setRunInfo({
+      tPseudonymize: tPseudonymize, tMart: tMart,
+      conformed: st.conformedTotal, rejected: st.rejectTotal,
+      distinctTokens: st.subjectKeys.reduce(function (a, k) {
+        return a + k.distinctTokens;
+      }, 0)
+    });
     var tokenStats = st.subjectKeys.map(function (k) {
       return '<span class="day-stat">' + esc(k.name) + ' → <code>' + esc(k.target) +
         '</code> <b>' + k.distinctTokens + ' tokens</b></span>';
@@ -469,24 +584,103 @@
           'only tokens.</p>'
         : '<p class="hint">No conformed rows.</p>') +
       '<p class="step-next run-next"><a href="#process">Next: Step 2 · Process — ' +
-      'see how the boundary, lineage and crosswalk work →</a></p>';
+      'see how the boundary, lineage and crosswalk work →</a></p>' +
+      '<div id="ingest-save-result"></div>';
+    saveRunToBackend(raw, headers, tableRows, subjectKeys,
+      checked.length ? undefined : policies);
+  }
+
+  /* Storage API (backend/api). When config.js sets apiEndpoint, the
+     untouched original text plus the parse is POSTed to /ingest: the
+     server stores the original byte-for-byte in the raw bucket and
+     derives conformed/mart output there. Without an endpoint the
+     run stays in this browser tab only — the UI says which. */
+  function saveRunToBackend(raw, headers, tableRows, subjectKeys, columnPolicies) {
+    var box = $('ingest-save-result');
+    if (!box) return;
+    var endpoint = String(CONFIG.apiEndpoint || '').trim().replace(/\/$/, '');
+    if (!endpoint) {
+      setRunInfo({ storage: '브라우저 모드 (저장 안 됨, 새로고침 시 소멸)' });
+      box.innerHTML = '<p class="hint">Browser mode: no storage API is ' +
+        'configured in config.js, so this run was not stored anywhere — ' +
+        'it disappears on refresh.</p>';
+      return;
+    }
+    if (!raw || typeof raw.text !== 'string') {
+      box.innerHTML = '<p class="hint">Storage API is configured, but ' +
+        'this table has no captured original to store byte-for-byte, ' +
+        'so nothing was saved.</p>';
+      return;
+    }
+    setRunInfo({ storage: '백엔드에 저장 중…' });
+    box.innerHTML = '<p class="hint">Saving original + run to the ' +
+      'storage API…</p>';
+    fetch(endpoint + '/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rawText: raw.text,
+        filename: raw.filename || undefined,
+        contentType: raw.contentType || undefined,
+        sourceUrl: raw.sourceUrl || undefined,
+        source: raw.source || 'web-ingest',
+        headers: headers,
+        rows: tableRows,
+        subjectKeys: subjectKeys,
+        columnPolicies: columnPolicies
+      })
+    }).then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) {
+          if (!res.ok || !data || !data.run) {
+            throw new Error((data && data.error) || ('HTTP ' + res.status));
+          }
+          return data;
+        });
+    }).then(function (data) {
+      setRunInfo({ storage: '백엔드 저장 완료 · run ' + data.run.runId,
+        sha256: data.run.rawSha256 || (runInfo && runInfo.sha256) });
+      box.innerHTML = '<div class="ok">Stored. Run <code>' +
+        esc(data.run.runId) + '</code> — original preserved byte-for-byte ' +
+        '(' + esc(data.run.rawBytes) + ' bytes, SHA-256 <code>' +
+        esc(String(data.run.rawSha256 || '').slice(0, 12)) + '…</code>), ' +
+        'conformed output derived server-side. See it under ' +
+        '<a href="#serve">Step 3 · Serve — stored runs</a>.</div>';
+    }).catch(function (err) {
+      setRunInfo({ storage: '백엔드 저장 실패 (브라우저 결과만 유지)' });
+      box.innerHTML = '<div class="err"><b>Storage failed:</b> ' +
+        esc(err.message) + ' The browser result above still stands; ' +
+        'nothing was stored.</div>';
+    });
   }
 
   var MAX_INGEST_CHARS = 2 * 1024 * 1024; // matches fetch-proxy cap
-  function parseTextPayload(text, sourceLabel) {
+  function parseTextPayload(text, sourceLabel, rawMeta) {
+    var raw = Object.assign({ text: String(text), source: sourceLabel },
+      rawMeta || {});
     if (String(text).length > MAX_INGEST_CHARS) {
       throw new Error('Input too large (over 2 MiB). Trim the table and retry.');
     }
     var trimmed = String(text).trim();
     if (!trimmed) throw new Error('Empty input');
+    var tParse0 = performance.now();
     if (trimmed[0] === '{' || trimmed[0] === '[') {
       var json = E.parseJSONTables(trimmed);
-      showTable(json.headers, json.rows, sourceLabel + ' (JSON)');
+      showTable(json.headers, json.rows, sourceLabel + ' (JSON)',
+        { raw: Object.assign({}, raw, { contentType: raw.contentType || 'application/json' }),
+          tParse: performance.now() - tParse0,
+          tFetch: rawMeta && rawMeta.tFetch });
     } else {
       var delimited = E.parseDelimited(trimmed);
       if (!delimited.headers.length) throw new Error('Could not parse delimited text');
       showTable(delimited.headers, delimited.rows,
-        sourceLabel + ' (' + (delimited.delimiter === '\t' ? 'TSV' : 'CSV') + ')');
+        sourceLabel + ' (' + (delimited.delimiter === '\t' ? 'TSV' : 'CSV') + ')',
+        { raw: Object.assign({}, raw, {
+            contentType: raw.contentType ||
+              (delimited.delimiter === '\t' ? 'text/tab-separated-values' : 'text/csv')
+          }),
+          tParse: performance.now() - tParse0,
+          tFetch: rawMeta && rawMeta.tFetch });
     }
   }
 
@@ -580,7 +774,9 @@
     }
     setStatus('<div class="ok">Fetching ' + esc(url) + ' via ' + routeLabel + ' …</div>');
     resultBox.innerHTML = ''; candidatesBox.innerHTML = '';
+    var tFetch0 = performance.now();
     fetchUrlPayload(url, proxyEndpoint).then(function (payload) {
+      var tFetch = performance.now() - tFetch0;
       restoreFetchBtn();
       var trimmed = payload.text.trim();
       var looksHtml = payload.type.indexOf('html') >= 0 || /^<!doctype|^<html/i.test(trimmed);
@@ -607,14 +803,19 @@
             var t = tables[Number(btn.getAttribute('data-idx'))];
             setStatus('<div class="ok">Table ' + (t.index + 1) + ' selected from ' + esc(url) +
               ' (via ' + routeLabel + ').</div>');
-            showTable(t.headers, t.rows, 'HTML table ' + (t.index + 1));
+            showTable(t.headers, t.rows, 'HTML table ' + (t.index + 1), {
+              raw: { text: payload.text, contentType: payload.type || 'text/html',
+                sourceUrl: url, source: 'URL (HTML table ' + (t.index + 1) + ')' },
+              tFetch: tFetch, tParse: null
+            });
           });
         });
         return;
       }
       setStatus('<div class="ok">Fetched ' + esc(url) + ' via ' + routeLabel + '.' +
         truncatedNote + '</div>');
-      parseTextPayload(payload.text, 'URL');
+      parseTextPayload(payload.text, 'URL',
+        { contentType: payload.type || undefined, sourceUrl: url, tFetch: tFetch });
     }).catch(function (err) {
       restoreFetchBtn();
       showEmptyState();
@@ -728,11 +929,27 @@
       '</div>';
   }
 
-  function renderUsgsRows(rows, sourceKind, fetchedLabel) {
+  function renderUsgsRows(rows, sourceKind, fetchedLabel, timings) {
+    timings = timings || {};
     showTable(E.USGS_HEADERS, rows,
       sourceKind === 'snapshot' ? 'USGS snapshot (offline fallback)' : 'USGS live feed',
-      { hideRun: true });
+      { hideRun: true, tFetch: timings.tFetch, tParse: timings.tParse,
+        raw: { text: timings.rawText || JSON.stringify(rows),
+          source: sourceKind === 'snapshot'
+            ? '프리셋 USGS (오프라인 스냅샷)' : '프리셋 USGS 실시간 피드',
+          sourceUrl: USGS_FEED_URL } });
+    var tTransform0 = performance.now();
     var transformed = E.transformUsgsRows(rows);
+    var tTransform = performance.now() - tTransform0;
+    var tokenSet = {};
+    transformed.conformed.forEach(function (r) { tokenSet[r.event_token] = 1; });
+    setRunInfo({
+      tPseudonymize: tTransform, tMart: null,
+      conformed: transformed.stats.conformedTotal,
+      rejected: transformed.stats.rejectTotal,
+      distinctTokens: Object.keys(tokenSet).length,
+      storage: '브라우저 모드 (프리셋 실행, 저장 안 됨)'
+    });
     resultBox.insertAdjacentHTML('beforeend',
       usgsStatsHtml(transformed, sourceKind, fetchedLabel));
     var capped = E.capConformedForDots(transformed.conformed, USGS_DOT_CAP);
@@ -770,6 +987,7 @@
       btn.textContent = '지금 입수: USGS 지진 피드';
     }
     setStatus('<div class="ok">Fetching the live USGS feed (last 7 days) …</div>');
+    var tUsgsFetch0 = performance.now();
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = controller
       ? setTimeout(function () { controller.abort(); }, 12000) : null;
@@ -780,10 +998,15 @@
       })
       .then(function (data) {
         if (timer) clearTimeout(timer);
+        var tUsgsFetch = performance.now() - tUsgsFetch0;
+        var tUsgsParse0 = performance.now();
         var parsed = E.usgsRowsFromGeoJSON(data);
+        var tUsgsParse = performance.now() - tUsgsParse0;
         if (!parsed.rows.length) throw new Error('Feed returned no events');
         var fetchedLabel = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
-        var transformed = renderUsgsRows(parsed.rows, 'live', fetchedLabel);
+        var transformed = renderUsgsRows(parsed.rows, 'live', fetchedLabel,
+          { tFetch: tUsgsFetch, tParse: tUsgsParse,
+            rawText: JSON.stringify(data) });
         setStatus('<div class="ok"><span class="badge badge-live">실시간 피드</span> ' +
           'Ingested ' + transformed.stats.rawTotal + ' live USGS rows (' +
           esc(fetchedLabel) + '). The dot scene in ' +
@@ -797,7 +1020,8 @@
         if (snap) {
           var label = 'snapshot fetched ' +
             String(snap.fetchedUtc).slice(0, 16).replace('T', ' ') + ' UTC';
-          var transformed = renderUsgsRows(snap.rows, 'snapshot', label);
+          var transformed = renderUsgsRows(snap.rows, 'snapshot', label,
+            { tFetch: performance.now() - tUsgsFetch0, tParse: null });
           setStatus('<div class="err"><b>Live fetch failed</b> (' + esc(err.message) +
             '). Showing the embedded <span class="badge badge-snapshot">오프라인 스냅샷</span> ' +
             'instead: ' + transformed.stats.rawTotal + ' rows, ' + esc(label) +
@@ -829,13 +1053,118 @@
         'Trim the table and retry.</div>');
       return;
     }
+    var tFile0 = performance.now();
     file.text().then(function (text) {
-      parseTextPayload(text, 'File ' + file.name);
+      parseTextPayload(text, 'File ' + file.name,
+        { filename: file.name, contentType: file.type || undefined,
+          tFetch: performance.now() - tFile0 });
       setStatus('<div class="ok">Parsed file ' + esc(file.name) + '.</div>');
     }).catch(function (err) {
       setStatus('<div class="err"><b>File parse failed:</b> ' + esc(err.message) + '</div>');
     });
   });
+
+
+  /* ---------- Stored runs (Step 3, serve API) ---------- */
+  function serveEndpoint() {
+    return String(CONFIG.serveApiEndpoint || CONFIG.apiEndpoint || '')
+      .trim().replace(/\/$/, '');
+  }
+  function loadRuns() {
+    var listBox = $('runs-list');
+    var detailBox = $('runs-detail');
+    if (!listBox) return;
+    var endpoint = serveEndpoint();
+    if (!endpoint) {
+      listBox.innerHTML = '<p class="hint">Browser mode: no storage API ' +
+        'endpoint is configured in config.js, so there are no stored ' +
+        'runs to list. Deploy backend/api and set apiEndpoint to ' +
+        'activate raw/mart storage.</p>';
+      return;
+    }
+    listBox.innerHTML = '<p class="hint">Loading stored runs…</p>';
+    fetch(endpoint + '/runs?limit=20').then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) {
+          if (!res.ok || !data) {
+            throw new Error((data && data.error) || ('HTTP ' + res.status));
+          }
+          return data;
+        });
+    }).then(function (data) {
+      if (!data.runs.length) {
+        listBox.innerHTML = '<p class="hint">No stored runs yet. Ingest ' +
+          'a table in Step 1 and run it through the boundary.</p>';
+        return;
+      }
+      listBox.innerHTML = '<table class="plain"><tr><th>Created</th>' +
+        '<th>Source</th><th>Raw → conformed</th><th>Original</th><th></th></tr>' +
+        data.runs.map(function (r) {
+          return '<tr><td>' + esc(String(r.createdAt || '').slice(0, 16)
+              .replace('T', ' ')) + '</td><td>' + esc(r.source || '') +
+            (r.filename ? ' · ' + esc(r.filename) : '') + '</td><td>' +
+            esc(r.stats ? r.stats.rawTotal : '?') + ' → ' +
+            esc(r.stats ? r.stats.conformedTotal : '?') + '</td><td>' +
+            esc(r.rawBytes || '?') + ' B · <code>' +
+            esc(String(r.rawSha256 || '').slice(0, 12)) + '…</code></td>' +
+            '<td><button type="button" class="ghost run-detail-btn" ' +
+            'data-run="' + esc(r.runId) + '">Detail</button></td></tr>';
+        }).join('') + '</table>';
+      Array.prototype.forEach.call(
+        listBox.querySelectorAll('.run-detail-btn'), function (btn) {
+          btn.addEventListener('click', function () {
+            loadRunDetail(btn.getAttribute('data-run'));
+          });
+        });
+    }).catch(function (err) {
+      listBox.innerHTML = '<div class="err"><b>Could not load runs:</b> ' +
+        esc(err.message) + '</div>';
+    });
+    if (detailBox) detailBox.innerHTML = '';
+  }
+  function loadRunDetail(runId) {
+    var detailBox = $('runs-detail');
+    var endpoint = serveEndpoint();
+    if (!detailBox || !endpoint) return;
+    detailBox.innerHTML = '<p class="hint">Loading run detail…</p>';
+    fetch(endpoint + '/runs/' + encodeURIComponent(runId))
+      .then(function (res) {
+        return res.json().catch(function () { return null; })
+          .then(function (data) {
+            if (!res.ok || !data) {
+              throw new Error((data && data.error) || ('HTTP ' + res.status));
+            }
+            return data;
+          });
+      }).then(function (data) {
+        var r = data.run;
+        var preview = data.conformedPreview || [];
+        var headers = preview.length ? Object.keys(preview[0]) : [];
+        detailBox.innerHTML =
+          '<h3 style="margin-top:16px">Run <code>' + esc(r.runId) +
+          '</code></h3><p class="hint">Original preserved byte-for-byte ' +
+          'in the raw layer (' + esc(r.rawBytes) + ' bytes, SHA-256 ' +
+          '<code>' + esc(r.rawSha256 || '') + '</code>); this view is ' +
+          'served from the mart layer only.</p>' +
+          (preview.length
+            ? '<div class="preview-scroll"><table class="preview"><tr>' +
+              headers.map(function (h) {
+                return '<th>' + esc(h) + '</th>';
+              }).join('') + '</tr>' +
+              preview.map(function (row) {
+                return '<tr>' + headers.map(function (h) {
+                  return '<td>' + esc(row[h]) + '</td>';
+                }).join('') + '</tr>';
+              }).join('') + '</table></div>'
+            : '<p class="hint">No conformed rows in this run.</p>');
+      }).catch(function (err) {
+        detailBox.innerHTML = '<div class="err"><b>Detail failed:</b> ' +
+          esc(err.message) + '</div>';
+      });
+  }
+  if ($('runs-load')) {
+    $('runs-load').addEventListener('click', loadRuns);
+  }
 
   /* ---------- Hash routing: Overview / 1 Ingest / 2 Process / 3 Serve ----
      One static page, four views. State (ingestion result, scrubber day,

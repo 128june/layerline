@@ -1,195 +1,250 @@
-# Layerline backend — Lambda 배포 준비
+# Layerline backend — Lambda + 저장 층 배포 준비
 
-정적 프론트(Amplify Hosting)와 분리된 Lambda 2개의 코드와 배포 절차다.
-**이 문서는 절차 설명일 뿐, 어떤 단계도 아직 실행되지 않았다.** 실제 배포는
-AWS 계정 소유자가 콘솔/CLI로 직접 수행한다.
+정적 프론트(Amplify Hosting, https://layerline.amplify.app,
+ap-southeast-2)와 분리된 Lambda들과 저장 층의 코드·배포 절차다.
+**프론트는 배포됐지만 이 백엔드는 아직 배포되지 않았다.** 아래 절차는
+AWS 계정 소유자가 콘솔/CLI로 실행한다. 배포 전까지 앱은 브라우저
+모드(저장 없음)로 동작하고, UI가 그 사실을 표시한다.
 
 백엔드는 Amplify Gen 2(`amplify/` 정의)를 쓰지 않는다. Lambda를 별도로
-배포하고, 프론트는 `../config.js`의 엔드포인트 URL로만 연결한다.
+배포하고 프론트는 `../config.js`의 엔드포인트 URL로만 연결한다.
 `amplify.yml`의 artifacts에는 `backend/`와 `test/`가 포함되지 않으므로
 이 폴더는 정적 사이트로 배포되지 않는다.
 
 ## 구성
 
-| Lambda | 역할 | 상태 |
+| 구성요소 | 역할 | 상태 |
 |---|---|---|
-| `fetch-proxy/` | 입수 패널의 URL fetch를 서버 측에서 수행 (CORS 우회) | 구현 완료, 단위 테스트 있음 |
-| `pseudonymize/` | 가명처리 경계(co-register + transform) API | **골격** — DynamoDB/Secrets Manager 연동은 TODO 스텁 |
+| `fetch-proxy/` | 입수 URL fetch를 서버 측에서 수행 (CORS 우회, SSRF 방어) | 구현 완료 |
+| `api/` (ingest 모드) | 원본 저장 + 가공 + 실행 기록, 재처리 | 구현 완료, 미배포 |
+| `api/` (serve 모드) | 실행 이력·마트 조회 (읽기 전용) | 구현 완료, 미배포 |
+| `pseudonymize/` | 샘플 스키마 가명처리 API | 구현 완료, 미배포 |
+| `shared/` | 경계 로직(boundary)과 저장 어댑터(stores) | api/pseudonymize 공용 |
+| `iam/` | 역할 정책·raw 버킷 정책 JSON | 배포 시 ACCOUNT_ID 치환 |
 
-둘 다 Node.js 표준 라이브러리만 쓴다(의존성 없음). 런타임은
-`nodejs20.x` 이상을 권장한다.
+전부 Node.js 표준 라이브러리 + Lambda 런타임(nodejs20.x+)에 번들된
+AWS SDK v3만 쓴다. SDK는 지연 require라 로컬 테스트는 SDK 없이 돈다.
 
-## 1. fetch-proxy
+## 저장 층 설계
 
-브라우저 직접 fetch는 CORS에 막히는 사이트가 많다. 이 Lambda가 대신
-가져오면 CORS가 적용되지 않는다.
+### raw 층 — 원본 그대로, 가장 엄격하게
+
+- 입수한 원본 바이트를 **어떤 정규화·파싱·인코딩 변환도 없이 그대로**
+  전용 버킷(`layerline-raw-<account>`)에 저장한다. JSON이든 CSV든
+  HTML이든, 깨진 인코딩이든 그대로 보존한다(`rawText`는 UTF-8 바이트,
+  `rawBase64`는 디코드한 바이트 그대로).
+- 파일명·콘텐츠 타입·출처 URL·입수 시각·SHA-256 해시는 메타데이터로만
+  기록한다(객체 메타데이터 + 실행 기록). 원본 객체 자체는 손대지 않는다.
+- 키는 `raw/<yyyy>/<mm>/<dd>/<runId>`, 쓰기는 `IfNoneMatch: '*'`
+  조건부라 **덮어쓰기가 불가능**하다. 파싱 스냅샷(평문 포함)도 경계
+  안쪽인 raw 버킷 `parsed/<runId>.json`에만 둔다.
+- 재처리는 `POST /runs/{id}/reprocess`: 저장된 원본을 해시 검증 후
+  다시 파싱·가공해 새 실행을 만든다. 원본은 다시 쓰지 않는다.
+  정책이 바뀌어도 업로더가 데이터를 재전송할 필요가 없다.
+
+### 권한 분리 (raw가 핵심)
+
+같은 `api/` 코드를 **역할이 다른 두 Lambda로 배포**한다. 라우트 단위
+권한 분리는 IAM으로 표현할 수 없기 때문이다.
+
+| | ingest Lambda (`LAYERLINE_MODE=ingest`) | serve Lambda (`LAYERLINE_MODE=serve`) |
+|---|---|---|
+| 라우트 | `POST /ingest`, `POST /pseudonymize`, `POST /runs/{id}/reprocess` | `GET /runs`, `GET /runs/{id}` |
+| raw 버킷 | 쓰기 + 재처리 읽기 | **권한 자체가 없음** |
+| mart 버킷 | 쓰기 | 읽기만 |
+| crosswalk 테이블 | Get/Put | 없음 |
+| runs 테이블 | Get/Put | Get/Query만 |
+| salt 비밀 | 읽기 | 없음 |
+
+- 서빙 경로는 원본을 반환하는 코드 경로 자체가 없고, IAM으로도 raw를
+  읽을 수 없다. 테스트가 serve 핸들러의 raw 접근 0회와 모드 외
+  라우트 403을 검증한다.
+- raw 버킷: Block Public Access 전체 켜기, 기본 SSE(AES256 또는 KMS),
+  버킷 정책(`iam/raw-bucket-policy.json`)으로 ingest 역할 외 읽기/쓰기
+  거부 + 전원 삭제 거부 + TLS 강제. 버전 관리 켜기를 권장하고,
+  Object Lock(governance 모드)은 보관 기간 정책이 정해진 뒤 검토한다
+  (한번 걸면 기간 내 삭제가 관리자도 불가능해지므로 해커톤 단계에서는
+  신중히).
+- mart 버킷도 Block Public Access + SSE. 서빙은 serve Lambda 경유만.
+
+### conformed/mart 층
+
+- `mart/<runId>/conformed.json`: 토큰화·범주화가 끝난 행들.
+- `mart/<runId>/aggregate.json`: 건수·토큰 카디널리티·거부 사유·일자별
+  집계. 평문 없음.
+- 실행 메타데이터는 DynamoDB `layerline-runs`(PK `run_id`, GSI
+  `by_created`: gpk=`RUN` + gsk=created_at). 원본 행은 넣지 않는다.
+
+### crosswalk와 salt
+
+- DynamoDB `layerline-crosswalk`: PK `pk`(네임스페이스 = subject key
+  이름) + SK `sk`(daily_hash), 속성 `gif`, `date`, `ttl`(epoch 초).
+  TTL을 켜면 윈도우(7일)+1일이 지난 항목이 자동 삭제된다. TTL 삭제는
+  최대 48시간 늦을 수 있으나, 조회 자체가 최근 7일 salt만 재현하므로
+  윈도우 의미론은 삭제 시점과 무관하게 성립한다.
+- Put은 `attribute_not_exists` 조건부: 재실행·동시 쓰기가 발급된
+  gif를 덮지 못한다. 경합 시 기존 gif를 채택한다.
+- salt는 마스터 비밀에서 일별 파생한다(`HMAC(master, "salt:"+date)`).
+  마스터 비밀은 Secrets Manager(`LAYERLINE_SALT_SECRET_ARN`, 권장) 또는
+  환경변수(`LAYERLINE_MASTER_SECRET`, 데모용). 둘 다 없고
+  `LAYERLINE_ALLOW_DEMO_SALT=1`도 아니면 ingest는 503으로 거부한다 —
+  약한 데모 salt로 실데이터를 조용히 저장하지 않는다.
+- crosswalk와 salt는 가명정보의 추가 정보다(개인정보 보호법
+  제28조의4 취지: 분리 보관·안전조치). 테이블 암호화(KMS 검토),
+  CloudTrail, 최소 권한 IAM(`iam/ingest-role-policy.json`)을 적용한다.
+- gif는 무작위 UUID다. 브라우저 데모의 결정적 gif/salt는 재현성용
+  시뮬레이션일 뿐이다.
+
+## API 표면
 
 ```
-POST { "url": "https://example.com/data.csv" }
-→ 200 { status, finalUrl, contentType, body, truncated }
-→ 4xx/5xx { error, code }
+POST /ingest            (ingest 모드)
+  { rawText | rawBase64,            // 원본 그대로 (필수)
+    filename?, contentType?, sourceUrl?, source?,
+    headers?, rows?,                // 없으면 서버가 raw에서 파싱
+                                    // (CSV/TSV/JSON; HTML은 클라이언트 추출분 필요)
+    subjectKeys?: [{name, columns, target}],
+    columnPolicies?: {col: {treatment, target}},
+    dateColumn? }
+  -> 201 { run, rejects: [{index, reason}], conformedPreview, meta }
+
+POST /pseudonymize      (ingest 모드) 샘플 스키마 행 가명처리, 저장 없음
+POST /runs/{id}/reprocess (ingest 모드) {subjectKeys?, columnPolicies?}
+  -> 201 새 실행 (parentRunId 연결, 원본 재사용)
+GET  /runs?limit=20     (serve 모드) 최근 실행 목록 (메타데이터만)
+GET  /runs/{id}         (serve 모드) 실행 + 집계 + conformed 미리보기
 ```
 
-- `status`는 대상 서버의 HTTP 상태다(404여도 프록시 자체는 200으로
-  응답하고 프론트가 표시한다).
-- `truncated: true`면 응답이 크기 제한(기본 2MiB)에서 잘린 것이다.
+- 입력 제한: 본문 6MiB, 원본 4MiB, 행 수 `MAX_ROWS`(기본 5000),
+  헤더 100개, 정책 treatment 화이트리스트. `columnPolicies`의
+  transform 함수는 API를 건너오지 않는다(치료/타깃만 받음).
+- rejects에는 평문이 없다: `{index, reason}`만. 로그는 건수만 남긴다.
+- CORS 기본값은 `https://layerline.amplify.app`. `ALLOWED_ORIGIN`으로
+  프리뷰/로컬 오리진을 지정한다. CORS는 인증이 아니다 — 공개
+  엔드포인트 남용을 막으려면 API Gateway 스로틀링/사용량 제한과
+  가능하면 인증(API key, Cognito, IAM)을 붙인다. 특히 ingest는
+  평문 개인정보를 받는 경계이므로 실서비스에서는 인증 필수다.
 
-### SSRF 방어 (핵심)
+## fetch-proxy (SSRF 방어)
 
 사용자가 입력한 URL을 서버가 fetch하는 구조는 전형적인 SSRF 표면이다.
-정책은 `fetch-proxy/validate.js`(순수 함수, 단위 테스트 대상)에,
-집행은 `fetch-proxy/index.js`에 있다.
+정책은 `fetch-proxy/validate.js`, 집행은 `fetch-proxy/index.js`에 있다.
 
 - `http`/`https`만, 기본 포트(80/443)만, URL 내 자격증명 금지
 - `localhost`·`.local`·`.internal` 등 내부 호스트명 차단
-- DNS 해석 후 **모든** 주소가 공인 IP여야 함. 루프백, RFC1918 사설망,
-  링크로컬(클라우드 메타데이터 `169.254.169.254` 포함), CGNAT,
-  멀티캐스트, 예약 대역을 IPv4/IPv6 모두 차단. IPv4-mapped IPv6
-  (`::ffff:127.0.0.1`), NAT64, 6to4 임베딩도 검사한다.
-- 연결을 검증된 IP로 고정(custom DNS lookup)해 검사와 연결 사이의
-  DNS rebinding(TOCTOU)을 막는다. TLS SNI/인증서 검증은 호스트명 기준.
-- 리다이렉트는 최대 3회, 매 홉마다 스킴/포트/호스트/DNS를 재검증한다.
-  리다이렉트 응답 본문은 다운로드하지 않는다. DNS 조회도 전체 8초 제한 안에 든다.
-- 응답 2MiB 제한(초과분은 다운로드 중단 + `truncated`), 전체 8초
-  타임아웃, 텍스트 계열 Content-Type만 허용, `User-Agent` 명시,
-  `Accept-Encoding: identity`로 압축 해제 폭탄 방지.
-- 로그에는 호스트명만 남긴다(쿼리스트링 토큰 유출 방지).
+- DNS 해석 후 **모든** 주소가 공인 IP여야 함(루프백, RFC1918, 링크로컬
+  — 클라우드 메타데이터 `169.254.169.254` 포함 —, CGNAT, 멀티캐스트,
+  예약 대역, IPv4-mapped/NAT64/6to4 임베딩까지 검사)
+- 연결을 검증된 IP로 고정해 DNS rebinding(TOCTOU) 방지
+- 리다이렉트 최대 3회, 매 홉 재검증. 응답 2MiB·전체 8초 제한,
+  텍스트 계열 Content-Type만, 로그에는 호스트명만
 
-### 환경변수
+## 배포 절차 (소유자가 실행, ap-southeast-2)
 
-| 변수 | 기본값 | 설명 |
-|---|---|---|
-| `ALLOWED_ORIGIN` | `*` | CORS 허용 오리진. 배포 후 Amplify 도메인으로 제한할 것 |
-| `FETCH_MAX_BYTES` | `2097152` | 응답 크기 제한. 최대 5MiB로 클램프됨 |
-
-주의: `ALLOWED_ORIGIN`은 인증이 아니다. 엔드포인트 URL을 아는 누구나
-직접 호출할 수 있으므로, 공개 프록시 남용(대역폭·비용, 제3자 사이트
-스크래핑 경유)을 막으려면 API Gateway 스로틀링/사용량 제한을 걸고,
-가능하면 인증(API key, Cognito, IAM)을 붙인다. 가져온 콘텐츠에
-개인정보가 포함될 수 있고, 대상 사이트의 이용약관·robots 정책은
-fetch 주체(우리 서버)에게도 적용된다는 점도 유의한다.
-
-## 2. pseudonymize (골격)
-
-브라우저 `engine.js`가 시뮬레이션하는 L1 가명처리 경계의 서버 형태다.
-
-```
-POST { "rows": [{member_key, name, phone, birth_date, region_detail,
-                 event_type, amount, event_at}, ...],
-       "date": "2026-12-01",
-       "subjectKeys": [{name, columns, target}] }  // 선택, 기본 member_key→gif
-→ 200 { date, conformed: [{gif, age_band, region_coarse, event_type,
-                           amount, event_date}, ...],
-        rejects: [{index, reason}, ...], stats, meta }
-```
-
-- 엔진 재사용: `../../engine.js`를 그대로 `require`한다(복사본 없음).
-  해시(HMAC), 금액/날짜 파싱, 범주화, 복귀 윈도우(7일) 상수를 공유한다.
-  패키징 시 이 상대 경로가 zip 안에 유지돼야 한다(아래 참조).
-- subject key는 정책 선택이다: 식별자 컬럼(또는 컬럼 조합)이면 무엇이든
-  될 수 있고, subject key마다 crosswalk 네임스페이스가 분리된다
-  (네임스페이스가 해시 입력에 포함됨). 샘플 기본값은 `member_key`→gif.
-- co-register(writer): `daily_hash = HMAC(salt_D, namespace + subject value)`,
-  오늘~7일 전 salt로 crosswalk(`daily_hash → gif`)를 조회해 같은 gif를
-  재사용하고, 없으면 무작위 UUID gif를 발급한다.
-- transform(reader): `name`/`phone` 삭제, `birth_date`/`region_detail`
-  범주화, subject key는 토큰으로만 통과. rejects에는 평문 행을 되돌려
-  주지 않고 `{index, reason}`만 담는다. 로그에도 행/키/해시를 남기지
-  않는다.
-- 프론트에서는 아직 호출하지 않는다. `config.js`의
-  `pseudonymizeEndpoint`는 예약 자리다.
-
-### 아직 스텁인 부분 (TODO)
-
-| 항목 | 현재 | 프로덕션 |
-|---|---|---|
-| salt 원천 | 환경변수 `LAYERLINE_MASTER_SECRET`, 없으면 엔진의 결정적 데모 salt | Secrets Manager(`LAYERLINE_SALT_SECRET_ARN`) + KMS. 현재 이 변수를 설정하면 501로 실패한다(조용히 약한 salt로 떨어지지 않도록) |
-| crosswalk | 인메모리 Map (웜 컨테이너에서만 유지, 콜드스타트 시 소실, 동시 컨테이너 간 공유 안 됨) | DynamoDB. `CROSSWALK_TABLE`을 설정하면 스텁 클래스가 선택되어 501로 실패한다 |
-| writer/reader 분리 | 한 함수 | 별도 Lambda + 별도 IAM 역할. reader는 평문·salt에 접근 불가해야 분리가 성립 |
-| 중복/멱등 | 요청 내 시그니처만 | 영속 시그니처 저장소 또는 호출자 멱등 키 |
-
-즉 지금 상태로 배포하면 데모 수준(단일 컨테이너, 재시작 시 gif 재발급)
-으로만 동작한다. 실제 데이터에는 쓰지 말 것. 특히 데모 salt는
-`engine.js`에 적힌 비밀값에서 파생되므로 누구나 daily_hash를 재현할 수
-있다.
-
-### 환경변수
-
-| 변수 | 기본값 | 설명 |
-|---|---|---|
-| `ALLOWED_ORIGIN` | `*` | CORS 허용 오리진 |
-| `LAYERLINE_MASTER_SECRET` | (없음) | 일별 salt 파생용 마스터 비밀. 해커톤 데모용. 설정 시 데모 salt 대신 사용 |
-| `LAYERLINE_SALT_SECRET_ARN` | (없음) | Secrets Manager ARN. **연동 TODO** — 설정하면 현재는 501 |
-| `CROSSWALK_TABLE` | (없음) | DynamoDB 테이블명. **연동 TODO** — 설정하면 현재는 501 |
-| `MAX_ROWS` | `5000` | 요청당 행 수 제한 |
-
-### crosswalk는 민감 자산이다
-
-crosswalk에는 평문이 없지만, `daily_hash → gif` 연결 자체가 재식별의
-열쇠다. 가명정보도 법적으로 개인정보이며, crosswalk와 salt는 추가
-정보로서 분리 보관해야 한다(개인정보 보호법 제28조의4 취지).
-
-- DynamoDB 테이블: 파티션 키 `daily_hash`(S), 속성 `gif`(S),
-  `date`(S), `ttl`(N, epoch 초 = 날짜 + 윈도우 + 여유). TTL을 켜서
-  윈도우 지난 항목이 자동 삭제되게 한다(보관 정책이 salt 롤링의
-  "유출 피해 범위 제한" 주장을 성립시키는 조건).
-- 저장 시 암호화는 KMS 고객 관리 키로, 실행 역할에는 이 테이블의
-  `GetItem`/`PutItem`만 허용(최소 권한). `PutItem`은
-  `attribute_not_exists(daily_hash)` 조건부로 해 재실행/동시 쓰기가
-  발급된 gif를 덮지 못하게 한다.
-- 접근 로그(CloudTrail), 삭제 요청 시 gif 기준 삭제 경로를 마련한다.
-- salt/마스터 비밀은 윈도우가 지난 뒤 파기·교체할 수 있어야 과거
-  daily_hash 재현이 불가능해진다. 백필 불가와 맞바꾸는 설계 결정이다.
-
-## 배포 절차 (소유자가 실행)
-
-### A. fetch-proxy
+### 1. 저장 자원 생성
 
 ```sh
-cd app/backend/fetch-proxy
-zip -r /tmp/layerline-fetch-proxy.zip index.js validate.js   # 테스트 파일 제외
+export AWS_REGION=ap-southeast-2
+export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+# raw / mart 버킷 (이름은 전역 고유해야 함)
+aws s3api create-bucket --bucket layerline-raw-$ACCOUNT_ID \
+  --create-bucket-configuration LocationConstraint=ap-southeast-2
+aws s3api create-bucket --bucket layerline-mart-$ACCOUNT_ID \
+  --create-bucket-configuration LocationConstraint=ap-southeast-2
+for b in layerline-raw-$ACCOUNT_ID layerline-mart-$ACCOUNT_ID; do
+  aws s3api put-public-access-block --bucket $b \
+    --public-access-block-configuration \
+    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  aws s3api put-bucket-encryption --bucket $b \
+    --server-side-encryption-configuration \
+    '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+  aws s3api put-bucket-versioning --bucket $b \
+    --versioning-configuration Status=Enabled
+done
+# raw 버킷 정책 (ACCOUNT_ID 치환 후)
+sed "s/ACCOUNT_ID/$ACCOUNT_ID/g" backend/iam/raw-bucket-policy.json > /tmp/raw-policy.json
+aws s3api put-bucket-policy --bucket layerline-raw-$ACCOUNT_ID \
+  --policy file:///tmp/raw-policy.json
+
+# crosswalk 테이블 (TTL 포함). 무료 티어 안: 프로비저닝 5/5
+aws dynamodb create-table --table-name layerline-crosswalk \
+  --attribute-definitions AttributeName=pk,AttributeType=S AttributeName=sk,AttributeType=S \
+  --key-schema AttributeName=pk,KeyType=HASH AttributeName=sk,KeyType=RANGE \
+  --provisioned-throughput ReadCapacityUnits=5,WriteCapacityUnits=5
+aws dynamodb update-time-to-live --table-name layerline-crosswalk \
+  --time-to-live-specification Enabled=true,AttributeName=ttl
+
+# runs 테이블 + by_created GSI
+aws dynamodb create-table --table-name layerline-runs \
+  --attribute-definitions AttributeName=pk,AttributeType=S \
+    AttributeName=gpk,AttributeType=S AttributeName=gsk,AttributeType=S \
+  --key-schema AttributeName=pk,KeyType=HASH \
+  --global-secondary-indexes '[{
+    "IndexName":"by_created",
+    "KeySchema":[{"AttributeName":"gpk","KeyType":"HASH"},
+                 {"AttributeName":"gsk","KeyType":"RANGE"}],
+    "Projection":{"ProjectionType":"ALL"},
+    "ProvisionedThroughput":{"ReadCapacityUnits":5,"WriteCapacityUnits":5}}]' \
+  --provisioned-throughput ReadCapacityUnits=5,WriteCapacityUnits=5
+
+# 마스터 비밀 (무작위 값; 화면/로그에 남기지 말 것)
+aws secretsmanager create-secret --name layerline/master-secret \
+  --secret-string "$(openssl rand -hex 32)"
 ```
 
-1. Lambda 콘솔에서 함수 생성: 런타임 Node.js 20+, 핸들러 `index.handler`,
-   zip 업로드. 메모리 256MB, 타임아웃 15초면 충분하다(내부 제한 8초).
-2. 환경변수 `ALLOWED_ORIGIN`을 Amplify 배포 도메인으로 설정.
-3. 노출 방식 선택:
-   - **API Gateway HTTP API** (권장): `POST /fetch` 라우트 → Lambda 통합,
-     스로틀링(예: 초당 수 회) 설정. CORS는 Lambda가 응답 헤더로 처리하므로
-     API Gateway 쪽 CORS 설정과 중복되지 않게 한쪽만 켠다.
-   - **Lambda Function URL** (간단): 인증 유형 NONE으로 만들면 URL을 아는
-     누구나 호출 가능. 스로틀링이 없으므로 해커톤 데모 한정으로 쓰고,
-     Function URL의 CORS 설정은 끈 채(핸들러가 헤더를 반환) 둔다.
-4. 발급된 엔드포인트를 `../config.js`의 `fetchProxyEndpoint`에 넣고
-   정적 사이트를 재배포한다.
+### 2. IAM 역할
 
-### B. pseudonymize
+`iam/ingest-role-policy.json`과 `iam/serve-role-policy.json`의
+`ACCOUNT_ID`를 치환해 각각 `layerline-ingest-role`,
+`layerline-serve-role` 실행 역할에 붙인다(기본 로그 정책
+`AWSLambdaBasicExecutionRole` 별도). fetch-proxy 역할은 기본 로그
+권한만으로 충분하다.
+
+### 3. Lambda 배포
 
 ```sh
 cd app
-# engine.js 상대 경로(../../engine.js)가 유지되도록 app/ 루트에서 묶는다
-zip -r /tmp/layerline-pseudonymize.zip backend/pseudonymize/index.js engine.js
+zip -r /tmp/layerline-api.zip backend/api/index.js backend/shared engine.js
+zip -r /tmp/layerline-pseudonymize.zip \
+  backend/pseudonymize/index.js backend/shared engine.js
+cd backend/fetch-proxy && zip -r /tmp/layerline-fetch-proxy.zip index.js validate.js
 ```
 
-1. Lambda 함수 생성: 핸들러 `backend/pseudonymize/index.handler`.
-2. 데모용이면 `LAYERLINE_MASTER_SECRET`에 무작위 비밀을 설정한다
-   (설정하지 않으면 데모 salt로 동작함을 인지할 것).
-3. 노출은 fetch-proxy와 같은 방식. 단, 이 API는 평문 개인정보를 받는
-   경계이므로 공개 엔드포인트로 두는 것 자체가 설계상 임시 조치다.
-   실서비스에서는 인증 + 전송 구간 암호화(TLS) + 호출자 제한이 필수다.
-4. 엔드포인트를 `config.js`의 `pseudonymizeEndpoint`에 기록한다
-   (프론트 연결은 후속 작업).
-5. DynamoDB/Secrets Manager 연동은 코드의 TODO 주석을 구현한 뒤
-   `CROSSWALK_TABLE`/`LAYERLINE_SALT_SECRET_ARN`을 설정한다. 그 전에는
-   이 두 변수를 설정하지 말 것(501로 실패한다).
+- `layerline-api-ingest`: 핸들러 `backend/api/index.handler`,
+  역할 ingest, 환경변수 `LAYERLINE_MODE=ingest`,
+  `LAYERLINE_RAW_BUCKET`, `LAYERLINE_MART_BUCKET`, `CROSSWALK_TABLE`,
+  `RUNS_TABLE`, `LAYERLINE_SALT_SECRET_ARN`.
+- `layerline-api-serve`: 같은 zip, 역할 serve,
+  `LAYERLINE_MODE=serve`, `LAYERLINE_MART_BUCKET`, `RUNS_TABLE`만.
+  (raw/crosswalk/secret 환경변수를 넣지 않는 것도 방어의 일부다.)
+- `layerline-pseudonymize`: 핸들러 `backend/pseudonymize/index.handler`,
+  역할 ingest, `CROSSWALK_TABLE`, `LAYERLINE_SALT_SECRET_ARN`.
+- `layerline-fetch-proxy`: 핸들러 `index.handler`, 기본 역할.
+- 런타임 Node.js 20+, 메모리 256MB, 타임아웃 30초(api)/15초(proxy).
+- 노출: API Gateway HTTP API(권장, 스로틀링 설정) 또는 Lambda
+  Function URL(간단하지만 스로틀링 없음 — 해커톤 데모 한정).
+  CORS는 핸들러가 반환하므로 게이트웨이 쪽 CORS와 중복 설정하지 않는다.
 
-### C. 정적 사이트 (Amplify Hosting)
+### 4. 프론트 연결
 
-1. 저장소 루트가 `app/`가 되도록 연결한다(루트가 상위 폴더면 Amplify
-   앱 루트 디렉터리를 `app/`로 지정). `amplify.yml`이 빌드 없이 정적
-   파일만 배포하고, preBuild에서 엔진/프록시 테스트를 게이트로 돌린다.
-2. 배포 후 도메인을 확인해 두 Lambda의 `ALLOWED_ORIGIN`에 반영한다.
-3. `config.js`에 엔드포인트를 채운 커밋을 푸시하면 재배포된다.
+`../config.js`에 `apiEndpoint`(ingest), `serveApiEndpoint`(serve),
+`fetchProxyEndpoint`를 채우고 푸시하면 Amplify가 재배포한다.
+확인: 입수 실행 후 저장 완료 메시지, Step 3 실행 이력 조회,
+CORS 차단 URL 입수, 사설 IP URL 거부.
+
+## 비용 (무료 티어 전제, 추정)
+
+- Lambda: 월 100만 요청·400,000GB-초 상시 무료. 데모 규모면 $0.
+- DynamoDB: 프로비저닝 25 RCU/WCU·25GB 무료 티어 안(위 설정 합계
+  15/15). crosswalk는 TTL로 작게 유지된다.
+- S3: 5GB 무료 티어(신규 계정 12개월) 안. raw는 원본 그대로 쌓이므로
+  장기 보관 정책(수명주기 → Glacier/삭제)이 비용과 개인정보 양쪽에서
+  필요하다.
+- Secrets Manager: 비밀 1개당 월 $0.40 — 무료가 아닌 첫 항목.
+  환경변수 마스터 비밀은 무료지만 콘솔 노출 위험이 있어 데모 한정.
+- Amplify Hosting: 무료 티어(빌드 분·전송량) 안이면 $0.
+- 합계 추정 월 $0–1 (KMS 고객 관리 키를 쓰면 키당 월 $1 추가).
 
 ## 로컬 검증
 
@@ -197,21 +252,28 @@ zip -r /tmp/layerline-pseudonymize.zip backend/pseudonymize/index.js engine.js
 cd app
 node --check config.js && node --check app.js && node --check engine.js
 node --check dots.js
+node --check backend/shared/stores.js
+node --check backend/shared/boundary.js
+node --check backend/api/index.js
 node --check backend/fetch-proxy/index.js
 node --check backend/fetch-proxy/validate.js
 node --check backend/pseudonymize/index.js
 node test/engine.test.js
+node test/usgs.test.js
 node backend/fetch-proxy/fetch-proxy.test.js   # 네트워크 없이 SSRF 정책 검증
-node backend/pseudonymize/pseudonymize.test.js # 골격 경계 로직 검증
+node backend/pseudonymize/pseudonymize.test.js # 경계 로직 검증
+node backend/api/api.test.js                   # 저장·원본 동일성·모드 분리
 ```
 
 ## 보안 체크리스트 (배포 전)
 
-- [ ] `ALLOWED_ORIGIN`을 실제 Amplify 도메인으로 제한
-- [ ] API Gateway 스로틀링 또는 Function URL 사용 범위 결정
-- [ ] fetch-proxy 실행 역할에 불필요한 권한 없음(기본 로그 권한만)
-- [ ] pseudonymize에 실제 데이터 투입 금지(스텁 상태) 또는 TODO 구현 완료
-- [ ] crosswalk DynamoDB: KMS 암호화, TTL, 최소 권한 IAM, CloudTrail
-- [ ] salt 비밀은 Secrets Manager/KMS, 코드·환경변수 평문 지양
+- [ ] raw/mart 버킷 Block Public Access + SSE + 버전 관리
+- [ ] raw 버킷 정책 적용, serve 역할에 raw 권한 없음 확인
+- [ ] Object Lock 필요 여부 결정 (보관 정책 확정 후)
+- [ ] crosswalk TTL 켜짐, 최소 권한 IAM, CloudTrail
+- [ ] salt 비밀은 Secrets Manager, 코드·환경변수 평문 지양
+- [ ] `ALLOWED_ORIGIN`이 실제 도메인인지 (기본값 layerline.amplify.app)
+- [ ] API Gateway 스로틀링/인증 결정 (ingest는 평문 경계)
 - [ ] 로그에 평문/키/전체 URL이 남지 않는지 확인
 - [ ] 입수 대상 사이트 약관·robots, 수집 데이터의 개인정보 포함 여부 확인
+- [ ] raw 수명주기(보관 기간·삭제) 정책 결정

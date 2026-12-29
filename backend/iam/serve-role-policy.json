@@ -1,0 +1,26 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "s3:GetObject"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::layerline-mart-ACCOUNT_ID/*",
+      "Sid": "MartBucketReadOnly"
+    },
+    {
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:Query"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/layerline-runs",
+        "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/layerline-runs/index/by_created"
+      ],
+      "Sid": "RunsTableReadOnly"
+    }
+  ],
+  "Version": "2012-10-17",
+  "_comment": "Execution-role policy for the SERVE deployment (LAYERLINE_MODE=serve). Deliberately has NO raw-bucket, crosswalk, or secret access: the serving path cannot return originals because it cannot read them. Replace ACCOUNT_ID and names. Attach AWSLambdaBasicExecutionRole separately for logs."
+}

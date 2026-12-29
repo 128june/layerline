@@ -1,0 +1,59 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::layerline-raw-ACCOUNT_ID/*",
+      "Sid": "RawBucketWriteAndReprocessRead"
+    },
+    {
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+        "s3:PutObjectAcl"
+      ],
+      "Effect": "Deny",
+      "Resource": "arn:aws:s3:::layerline-raw-ACCOUNT_ID/*",
+      "Sid": "RawBucketNoDeleteNoOverwriteSupport"
+    },
+    {
+      "Action": [
+        "s3:PutObject"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::layerline-mart-ACCOUNT_ID/*",
+      "Sid": "MartBucketWrite"
+    },
+    {
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/layerline-crosswalk",
+      "Sid": "CrosswalkTable"
+    },
+    {
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/layerline-runs",
+      "Sid": "RunsTableWrite"
+    },
+    {
+      "Action": [
+        "secretsmanager:GetSecretValue"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:secretsmanager:ap-southeast-2:ACCOUNT_ID:secret:layerline/master-secret-*",
+      "Sid": "SaltSecretRead"
+    }
+  ],
+  "Version": "2012-10-17",
+  "_comment": "Execution-role policy for the INGEST deployment (LAYERLINE_MODE=ingest) and the pseudonymize Lambda. This is the only role that may touch the raw bucket. Replace ACCOUNT_ID, bucket/table names, and the secret ARN. Attach AWSLambdaBasicExecutionRole separately for logs."
+}

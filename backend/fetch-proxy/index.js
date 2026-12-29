@@ -25,9 +25,9 @@
  *     text-ish Content-Types only, explicit User-Agent
  *
  * Environment:
- *   ALLOWED_ORIGIN     CORS origin for the Amplify site (default "*";
- *                      set it to the deployed origin in production — note
- *                      CORS is not authentication, see backend/README.md)
+ *   ALLOWED_ORIGIN     CORS origin for the Amplify site (default
+ *                      https://layerline.amplify.app — note CORS is
+ *                      not authentication, see backend/README.md)
  *   FETCH_MAX_BYTES    response cap override (clamped to 5 MiB)
  *
  * No dependencies: Node.js standard library only (Lambda nodejs20.x+).
@@ -56,7 +56,7 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function corsHeaders() {
   return {
-    'Access-Control-Allow-Origin': process.env.ALLOWED_ORIGIN || '*',
+    'Access-Control-Allow-Origin': process.env.ALLOWED_ORIGIN || 'https://layerline.amplify.app',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Content-Type': 'application/json; charset=utf-8',

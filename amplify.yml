@@ -1,32 +1,31 @@
 # Layerline — AWS Amplify Hosting build specification.
 #
-# Repository root is assumed to be this app/ directory. If the git repository
-# root is the parent folder instead, set the Amplify app root directory to
-# app/ in the Amplify console (or move this file to the repo root and adjust
-# baseDirectory accordingly).
+# Live app: https://layerline.amplify.app (ap-southeast-2, Sydney —
+# the free plan does not offer ap-northeast-2). Repository root is
+# this app/ directory.
 #
-# This is a static site: no build tool, no bundler, no CDN. The build phase
-# only runs the dependency-free Node tests as a gate; the artifacts are the
-# static files exactly as committed.
+# IMPORTANT: these settings mirror the Amplify console build settings
+# that were verified working (install: true, build: engine+usgs
+# tests, output directory: .). Keep them in sync — if this file
+# drifts from the console, the next push can revert the build config
+# and fail. Backend tests (fetch-proxy/pseudonymize/api) run locally,
+# not in the Amplify build.
 #
-# Backend note: this project does NOT use Amplify Gen 2 (amplify/ backend
-# definitions). The two Lambdas under backend/ (fetch-proxy, pseudonymize)
-# are deployed separately (Lambda console/CLI, fronted by API Gateway or a
-# Function URL) and wired in through config.js. See backend/README.md.
-# backend/ and test/ are deliberately excluded from the deployed artifacts.
+# This is a static site: no build tool, no bundler, no CDN. The build
+# phase only runs the dependency-free Node tests as a gate; the
+# artifacts are the static files exactly as committed. backend/ and
+# test/ are deliberately excluded from the deployed artifacts: the
+# Lambdas under backend/ are deployed separately (see
+# backend/README.md) and wired in through config.js.
 version: 1
 frontend:
   phases:
     preBuild:
       commands:
-        - echo "Layerline static site - no build step; running tests as a gate"
-        - node test/engine.test.js
-        - node test/usgs.test.js
-        - node backend/fetch-proxy/fetch-proxy.test.js
-        - node backend/pseudonymize/pseudonymize.test.js
+        - true
     build:
       commands:
-        - echo "Nothing to compile - publishing static files as-is"
+        - node test/engine.test.js && node test/usgs.test.js
   artifacts:
     baseDirectory: .
     files:
@@ -43,9 +42,9 @@ frontend:
 # serving a stale config.js/engine.js after a redeploy. The site is small,
 # so revalidation cost is negligible.
 # connect-src allows https: because the ingestion panel either calls the
-# configured fetch-proxy endpoint or (fallback) fetches a user-entered URL
-# directly from the browser. Tighten this to the proxy origin once the
-# direct-fetch fallback is removed.
+# configured fetch-proxy/API endpoints or (fallback) fetches a
+# user-entered URL directly from the browser. Tighten this to the API
+# origins once the direct-fetch fallback is removed.
 customHeaders:
   - pattern: '**/*'
     headers:

@@ -1,0 +1,57 @@
+{
+  "Statement": [
+    {
+      "Action": "s3:*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::layerline-raw-ACCOUNT_ID",
+        "arn:aws:s3:::layerline-raw-ACCOUNT_ID/*"
+      ],
+      "Sid": "DenyInsecureTransport"
+    },
+    {
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+        "s3:DeleteBucket"
+      ],
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::layerline-raw-ACCOUNT_ID",
+        "arn:aws:s3:::layerline-raw-ACCOUNT_ID/*"
+      ],
+      "Sid": "DenyDeleteForEveryone"
+    },
+    {
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:ListBucket"
+      ],
+      "Effect": "Deny",
+      "Resource": [
+        "arn:aws:s3:::layerline-raw-ACCOUNT_ID",
+        "arn:aws:s3:::layerline-raw-ACCOUNT_ID/*"
+      ],
+      "Sid": "DenyNotIngestRole",
+      "Principal": "*",
+      "Condition": {
+        "StringNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::ACCOUNT_ID:role/layerline-ingest-role",
+            "arn:aws:sts::ACCOUNT_ID:assumed-role/layerline-ingest-role/*"
+          ]
+        }
+      }
+    }
+  ],
+  "Version": "2012-10-17",
+  "_comment": "Bucket policy for the RAW bucket (plaintext originals). Defense in depth on top of IAM: only the ingest role may read/write, nobody may delete, TLS only. Also enable Block Public Access (all four), default SSE, versioning, and consider Object Lock (governance mode) — see backend/README.md. Replace ACCOUNT_ID and the role name. The explicit Deny statements also bind the account root's non-role principals; keep an admin break-glass path in mind before applying DenyNotIngestRole."
+}

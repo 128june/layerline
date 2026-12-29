@@ -64,7 +64,7 @@ main.wrap { padding-top: 28px; padding-bottom: 40px; }
 .badge-quasi { background: #fff0db; color: #9a4f00; }
 .badge-general { background: #e2f5e6; color: #1f6b30; }
 .badge-treatment { background: var(--accent-soft); color: var(--accent); }
-.ontology-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 16px; }
+.ontology-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
 .ontology-card { border: 1px dashed var(--line); border-radius: 10px; padding: 12px 16px; font-size: 14px; }
 .ontology-card b { display: block; margin-bottom: 2px; }
 .ontology-card span { color: var(--muted); }
@@ -80,7 +80,7 @@ button.ghost { background: #fff; color: var(--accent); border: 1px solid var(--a
 .day-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .day-stat { background: var(--accent-soft); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
 .day-stat b { font-variant-numeric: tabular-nums; }
-.persona-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.persona-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }
 .persona-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
 .persona-card.absent { opacity: .55; }
 .persona-card h3 { margin: 0 0 2px; }
@@ -114,7 +114,7 @@ table.heat th, table.heat td { border: 1px solid var(--line); padding: 5px 9px; 
 table.heat th { background: #f2f6f9; }
 
 /* Quality */
-.quality-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.quality-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; }
 table.plain { border-collapse: collapse; width: 100%; font-size: 14px; }
 table.plain th, table.plain td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; }
 table.plain th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
@@ -127,7 +127,7 @@ table.plain th { color: var(--muted); font-size: 12px; text-transform: uppercase
 .preset-block { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center;
   border: 1px solid var(--accent); background: var(--accent-soft);
   border-radius: 12px; padding: 16px 18px; margin-bottom: 20px; }
-.preset-text { flex: 1 1 420px; }
+.preset-text { flex: 1 1 min(420px, 100%); min-width: 0; }
 .preset-text b { font-size: 15px; }
 .preset-text p { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); max-width: 720px; }
 .preset-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -293,4 +293,57 @@ body[data-route="overview"] main.wrap { padding-top: 4px; }
   .topnav-links a .ko { display: none; }
   .step-next { text-align: stretch; }
   .step-next a { display: block; text-align: center; }
+}
+
+/* Mobile overflow guard: nothing may widen the page past the viewport.
+   Wide tables scroll inside their own container only. */
+html, body { max-width: 100%; overflow-x: clip; }
+body { overflow-wrap: break-word; }
+img, canvas, svg, video { max-width: 100%; }
+.wrap, .card, .page, main, section { min-width: 0; }
+.card { max-width: 100%; }
+.quality-grid > *, .mart-grid > *, .ingest-controls > *, .lineage-grid > *,
+.step-cards > *, .ontology-cards > *, .persona-cards > *, .flow > * { min-width: 0; }
+.graph-box, .persona-grid, .mart-wide, .preview-scroll, .table-scroll {
+  max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-scroll { margin-top: 4px; }
+code, a { overflow-wrap: anywhere; }
+table.plain td, table.plain th { overflow-wrap: anywhere; }
+.badge { white-space: nowrap; }
+.ingest-block, .ingest-block .row { min-width: 0; }
+.ingest-block input[type=url] { min-width: 0; }
+input, textarea, select, button { max-width: 100%; }
+.topnav-inner, .topnav-links { min-width: 0; }
+.dots-figure { max-width: 100%; }
+.hbar > * { min-width: 0; }
+.bar-row { min-width: 0; }
+
+@media (max-width: 560px) {
+  /* Classification: keep column / concept / policy / subject-key visible;
+     sensitivity is the lowest-priority column on a phone. */
+  table.classify { font-size: 12.5px; }
+  table.classify th, table.classify td { padding: 6px 5px; }
+  table.classify th:nth-child(3), table.classify td:nth-child(3) { display: none; }
+  table.classify td:nth-child(2) { overflow-wrap: anywhere; }
+  table.classify .badge { font-size: 11px; padding: 2px 7px; }
+  table.plain { font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }
+  table.classify { display: table; width: 100%; }
+  .hbar { grid-template-columns: 58px minmax(0, 1fr) 76px; }
+  .topnav-links a { padding: 7px 7px; font-size: 12.5px; }
+  .preset-actions, .preset-actions button { width: 100%; }
+  .chip { overflow-wrap: anywhere; }
+}
+
+/* Run info panel (실행 정보) */
+.run-info { border: 1px solid var(--line); border-radius: 12px; background: #fbfcfd;
+  padding: 14px 16px; margin-top: 16px; }
+.run-info h3 { margin: 0 0 8px; }
+table.run-info-table th { width: 180px; vertical-align: top; text-transform: none;
+  letter-spacing: 0; font-size: 13px; color: var(--muted); }
+table.run-info-table td { font-size: 13.5px; }
+@media (max-width: 560px) {
+  .run-info { padding: 12px; }
+  table.run-info-table { display: table; width: 100%; }
+  table.run-info-table th { width: 104px; font-size: 12px; }
+  table.run-info-table td { font-size: 12.5px; }
 }

@@ -1,0 +1,57 @@
+# Layerline — AWS Amplify Hosting build specification.
+#
+# Repository root is assumed to be this app/ directory. If the git repository
+# root is the parent folder instead, set the Amplify app root directory to
+# app/ in the Amplify console (or move this file to the repo root and adjust
+# baseDirectory accordingly).
+#
+# This is a static site: no build tool, no bundler, no CDN. The build phase
+# only runs the dependency-free Node tests as a gate; the artifacts are the
+# static files exactly as committed.
+#
+# Backend note: this project does NOT use Amplify Gen 2 (amplify/ backend
+# definitions). The two Lambdas under backend/ (fetch-proxy, pseudonymize)
+# are deployed separately (Lambda console/CLI, fronted by API Gateway or a
+# Function URL) and wired in through config.js. See backend/README.md.
+# backend/ and test/ are deliberately excluded from the deployed artifacts.
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - echo "Layerline static site - no build step; running tests as a gate"
+        - node test/engine.test.js
+        - node backend/fetch-proxy/fetch-proxy.test.js
+    build:
+      commands:
+        - echo "Nothing to compile - publishing static files as-is"
+  artifacts:
+    baseDirectory: .
+    files:
+      - index.html
+      - styles.css
+      - config.js
+      - engine.js
+      - app.js
+  cache:
+    paths: []
+# No fingerprinted asset names, so browsers must revalidate instead of
+# serving a stale config.js/engine.js after a redeploy. The site is small,
+# so revalidation cost is negligible.
+# connect-src allows https: because the ingestion panel either calls the
+# configured fetch-proxy endpoint or (fallback) fetches a user-entered URL
+# directly from the browser. Tighten this to the proxy origin once the
+# direct-fetch fallback is removed.
+customHeaders:
+  - pattern: '**/*'
+    headers:
+      - key: 'Cache-Control'
+        value: 'public, max-age=0, must-revalidate'
+      - key: 'X-Content-Type-Options'
+        value: 'nosniff'
+      - key: 'Referrer-Policy'
+        value: 'strict-origin-when-cross-origin'
+      - key: 'X-Frame-Options'
+        value: 'DENY'
+      - key: 'Content-Security-Policy'
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"

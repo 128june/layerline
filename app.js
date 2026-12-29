@@ -208,10 +208,14 @@
     $('persona-grid').innerHTML = '<table>' + head + body + '</table>' +
       '<p class="hint">Same color = same gif. Persona C changes color at D+12: ' +
       'the 7-day window expired and the member was forgotten.</p>';
+    // Let the hero dot visualization regroup up to this day (dots.js).
+    if (document.dispatchEvent && typeof CustomEvent !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('layerline:day', { detail: { day: day } }));
+    }
   }
   var range = $('day-range');
   range.addEventListener('input', function () { renderDay(Number(range.value)); });
-  renderDay(0);
+  renderDay(13);
 
   var playTimer = null;
   $('play-btn').addEventListener('click', function () {
@@ -222,6 +226,7 @@
     }
     this.textContent = '⏸ Pause';
     var btn = this;
+    if (Number(range.value) >= 13) { range.value = 0; renderDay(0); }
     playTimer = setInterval(function () {
       var next = Number(range.value) + 1;
       if (next > 13) {

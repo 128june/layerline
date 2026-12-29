@@ -41,11 +41,11 @@
         aria-label="Dot visualization: each dot is one raw event row. Name and phone dots dissolve at the pseudonymization boundary, dots of the same gif gather into shapes, and the shapes settle into the age by region mart heatmap."></canvas>
       <figcaption>
         <div class="dots-legend">
-          <span><i class="dot dot-raw"></i>Raw event row 원본 행</span>
-          <span><i class="dot dot-identifier"></i>Name · phone — deleted 이름·전화 삭제</span>
-          <span><i class="dot dot-quasi"></i>Birth · region — generalized 범주화</span>
-          <span><i class="dot dot-gif"></i>gif shape 형체</span>
-          <span><i class="dot dot-mart"></i>Mart cell 마트</span>
+          <span><i class="dot dot-raw"></i><span id="legend-raw">Raw event row 원본 행</span></span>
+          <span><i class="dot dot-identifier"></i><span id="legend-id">Name · phone — deleted 이름·전화 삭제</span></span>
+          <span><i class="dot dot-quasi"></i><span id="legend-quasi">Birth · region — generalized 범주화</span></span>
+          <span><i class="dot dot-gif"></i><span id="legend-gif">gif shape 형체</span></span>
+          <span><i class="dot dot-mart"></i><span id="legend-mart">Mart cell 마트</span></span>
           <button id="dots-toggle" type="button" class="dots-toggle" aria-pressed="true">⏸ Pause</button>
         </div>
         <p class="dots-caption" id="dots-caption">367 event dots (1 dot = 1 raw row), each carrying
@@ -79,7 +79,7 @@
       <span><i class="dot dot-blocked"></i>Blocked at boundary 경계 차단</span>
     </div>
     <div class="lineage-grid">
-      <div id="lineage-graph" class="graph-box" role="img"
+      <div id="lineage-graph" class="graph-box" role="group"
            aria-label="Column lineage graph from raw layer through the pseudonymization boundary to the conformed layer"></div>
       <aside id="policy-panel" class="policy-panel"></aside>
     </div>
@@ -99,7 +99,7 @@
       <code>gif</code> — as long as the member returns within the 7-day window.
       Stay away longer and you are forgotten: a new <code>gif</code> is issued.</p>
     <div class="scrubber">
-      <button id="play-btn" type="button">▶ Play</button>
+      <button id="play-btn" type="button" aria-pressed="false">▶ Play</button>
       <input id="day-range" type="range" min="0" max="13" step="1" value="13"
              aria-label="Day scrubber">
       <div id="day-label" class="day-label"></div>
@@ -143,6 +143,23 @@
       proposes a sensitivity classification per column, ready to attach governance policies.
       The full pipeline demo above runs on the built-in sample schema.</p>
 
+    <div class="preset-block">
+      <div class="preset-text">
+        <b>Live open-data preset · 실시간 오픈데이터 프리셋</b>
+        <p>Fetch the USGS earthquake feed (last 7 days, updated every minute, no API key)
+          and watch real rows cross the boundary: <code>event_id</code> is tokenized,
+          <code>place</code> · <code>url</code> dissolve, precise coordinates and exact
+          time are generalized, and the dots settle into a magnitude-band × day mart.
+          지진 데이터는 개인정보가 아닙니다 — 이 프리셋은 실제 오픈데이터로
+          입수 → 분류 → 경계 → 마트 <strong>파이프라인 구조를 시연</strong>합니다.
+          Source: U.S. Geological Survey (USGS), US public domain.</p>
+      </div>
+      <div class="preset-actions">
+        <button id="ingest-usgs" type="button">지금 입수: USGS 지진 피드</button>
+        <button id="ingest-restore-sample" type="button" class="ghost" hidden>샘플 모드로 돌아가기</button>
+      </div>
+    </div>
+
     <div class="ingest-controls">
       <div class="ingest-block">
         <label for="ingest-url">Fetch from URL</label>
@@ -151,7 +168,7 @@
           <button id="ingest-fetch" type="button">Fetch</button>
         </div>
         <p class="hint">HTML pages: tables are extracted as candidates. CSV/JSON URLs are parsed directly.
-          When <code>config.js</code> sets a fetch-proxy endpoint, the fetch runs server-side (Lambda)
+          Use https URLs (the page CSP blocks plain-http direct fetches). When <code>config.js</code> sets a fetch-proxy endpoint, the fetch runs server-side (Lambda)
           and CORS does not apply; otherwise the browser fetches directly and cross-origin
           sites may block it via CORS.</p>
       </div>
@@ -181,6 +198,7 @@
 
 <script src="config.js"></script>
 <script src="engine.js"></script>
+<script src="usgs-snapshot.js"></script>
 <script src="app.js"></script>
 <script src="dots.js"></script>
 </body>

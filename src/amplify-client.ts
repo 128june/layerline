@@ -66,7 +66,8 @@ async function listRuns(limit = 20) {
       filename: r.filename,
       rawBytes: r.rawBytes,
       rawSha256: r.rawSha256,
-      stats: r.stats,
+      stats:
+        typeof r.stats === 'string' ? JSON.parse(r.stats) : r.stats,
     }));
 }
 

@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime';
@@ -21,10 +20,13 @@ import type { Schema } from '../../data/resource.ts';
  * served by defineData, not by a public serve endpoint.
  */
 
-const require = createRequire(import.meta.url);
-// backend/api is CommonJS shared with the hand-deployed Lambdas.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { createHandler } = require('../../../backend/api/index.js') as {
+// Static import so esbuild bundles the shared boundary handler
+// into the Lambda asset (a runtime require of a relative path
+// outside amplify/ is not present in /var/task).
+// @ts-expect-error CommonJS shared module without types
+import boundaryApi from '../../../backend/api/index.js';
+
+const { createHandler } = boundaryApi as {
   createHandler: (deps?: Record<string, unknown>) => (
     event: Record<string, unknown>,
   ) => Promise<{ statusCode: number; body: string }>;

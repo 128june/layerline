@@ -1,31 +1,26 @@
-# Layerline — AWS Amplify Hosting build specification.
+# Layerline — AWS Amplify Gen 2 build specification.
 #
-# Live app: https://layerline.amplify.app (ap-southeast-2, Sydney —
-# the free plan does not offer ap-northeast-2). Repository root is
-# this app/ directory.
-#
-# IMPORTANT: these settings mirror the Amplify console build settings
-# that were verified working (install: true, build: engine+usgs
-# tests, output directory: .). Keep them in sync — if this file
-# drifts from the console, the next push can revert the build config
-# and fail. Backend tests (fetch-proxy/pseudonymize/api) run locally,
-# not in the Amplify build.
-#
-# This is a static site: no build tool, no bundler, no CDN. The build
-# phase only runs the dependency-free Node tests as a gate; the
-# artifacts are the static files exactly as committed. backend/ and
-# test/ are deliberately excluded from the deployed artifacts: the
-# Lambdas under backend/ are deployed separately (see
-# backend/README.md) and wired in through config.js.
+# Live app: https://layerline.amplify.app (ap-southeast-2, Sydney).
+# Backend (auth/data/storage/functions under amplify/) deploys via
+# pipeline-deploy; boundary resources (raw bucket, crosswalk, salt
+# secret) stay hand-managed and are imported by name — see
+# docs/amplify-gen2-migration.md. Branch env vars required:
+# LAYERLINE_RAW_BUCKET, LAYERLINE_MART_BUCKET, CROSSWALK_TABLE,
+# RUNS_TABLE, LAYERLINE_SALT_SECRET_ARN.
 version: 1
-frontend:
+backend:
   phases:
-    preBuild:
-      commands:
-        - true
     build:
       commands:
-        - node test/engine.test.js && node test/usgs.test.js
+        - npm ci --cache .npm --prefer-offline
+        - npx ampx pipeline-deploy --branch $AWS_BRANCH --app-id $AWS_APP_ID
+frontend:
+  phases:
+    build:
+      commands:
+        - npm ci --cache .npm --prefer-offline
+        - npm test
+        - npm run build:client
   artifacts:
     baseDirectory: .
     files:
@@ -34,17 +29,13 @@ frontend:
       - config.js
       - engine.js
       - usgs-snapshot.js
+      - amplify-client.js
       - app.js
       - dots.js
   cache:
-    paths: []
-# No fingerprinted asset names, so browsers must revalidate instead of
-# serving a stale config.js/engine.js after a redeploy. The site is small,
-# so revalidation cost is negligible.
-# connect-src allows https: because the ingestion panel either calls the
-# configured fetch-proxy/API endpoints or (fallback) fetches a
-# user-entered URL directly from the browser. Tighten this to the API
-# origins once the direct-fetch fallback is removed.
+    paths:
+      - .npm/**/*
+      - node_modules/**/*
 customHeaders:
   - pattern: '**/*'
     headers:

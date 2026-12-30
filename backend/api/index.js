@@ -45,6 +45,17 @@
  *                             when no secret is configured (never for
  *                             real data; flagged in response meta)
  *   MAX_ROWS                  per-request row cap (default 5000)
+ *   RATE_LIMIT_WRITE_MAX      write requests per IP per window (10)
+ *   RATE_LIMIT_READ_MAX       read requests per IP per window (60)
+ *   RATE_LIMIT_WINDOW_MS      rate-limit window in ms (60000)
+ *   MAX_CONCURRENT_WRITES     in-flight writes per container (2)
+ *
+ * Abuse guard: the Function URLs are public demo endpoints (no auth),
+ * so the handler applies a per-IP fixed-window rate limit and an
+ * in-flight write cap before doing any work, answering 429 with
+ * Retry-After. This is a demo-grade brake, not authentication:
+ * production must put real auth + throttling (API Gateway / WAF)
+ * in front. Never submit real personal data to the public demo.
  *
  * Unconfigured stores fall back to in-memory (local/tests); response
  * meta.storage lists what is actually AWS-backed.
@@ -60,6 +71,51 @@ const MAX_REQUEST_BYTES = 6 * 1024 * 1024; // rawBase64 inflates ~4/3
 const MAX_RAW_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_ROWS = 5000;
 const TREATMENTS = ['delete', 'generalize', 'normalize', 'keep', 'review', 'tokenize'];
+
+/* Per-IP fixed-window rate limiter (in-memory, per container).
+ * Deliberately simple: it caps casual abuse of the public demo
+ * endpoints and bounds cost; it is not a substitute for
+ * authentication or edge throttling in production. */
+function createRateLimiter(opts) {
+  opts = opts || {};
+  const windowMs = opts.windowMs > 0 ? opts.windowMs : 60000;
+  const now = opts.now || Date.now;
+  const buckets = new Map(); // key -> {windowStart, count}
+  return function check(key, max) {
+    if (!(max > 0)) return { allowed: true, retryAfterSec: 0 };
+    const t = now();
+    let b = buckets.get(key);
+    if (!b || t - b.windowStart >= windowMs) {
+      b = { windowStart: t, count: 0 };
+      buckets.set(key, b);
+      // Opportunistic prune so the map cannot grow unbounded.
+      if (buckets.size > 10000) {
+        for (const [k, v] of buckets) {
+          if (t - v.windowStart >= windowMs) buckets.delete(k);
+        }
+      }
+    }
+    b.count++;
+    if (b.count > max) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1,
+          Math.ceil((b.windowStart + windowMs - t) / 1000))
+      };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
+function clientIp(event) {
+  const rc = (event && event.requestContext) || {};
+  if (rc.http && rc.http.sourceIp) return rc.http.sourceIp;
+  if (rc.identity && rc.identity.sourceIp) return rc.identity.sourceIp;
+  const headers = (event && event.headers) || {};
+  const xff = headers['x-forwarded-for'] || headers['X-Forwarded-For'];
+  if (xff) return String(xff).split(',')[0].trim();
+  return 'unknown';
+}
 
 function corsHeaders(env) {
   return {
@@ -85,11 +141,26 @@ function createHandler(deps) {
     allowDemo: env.LAYERLINE_ALLOW_DEMO_SALT === '1'
   }));
 
-  const respond = (statusCode, payload) => ({
-    statusCode, headers: corsHeaders(env), body: JSON.stringify(payload)
+  const respond = (statusCode, payload, extraHeaders) => ({
+    statusCode,
+    headers: Object.assign(corsHeaders(env), extraHeaders || {}),
+    body: JSON.stringify(payload)
   });
   const fail = (statusCode, code, message) =>
     respond(statusCode, { error: message, code });
+
+  const rateLimit = deps.rateLimiter || createRateLimiter({
+    windowMs: Number(env.RATE_LIMIT_WINDOW_MS) > 0
+      ? Number(env.RATE_LIMIT_WINDOW_MS) : 60000,
+    now: deps.now
+  });
+  const writeMax = Number(env.RATE_LIMIT_WRITE_MAX) > 0
+    ? Number(env.RATE_LIMIT_WRITE_MAX) : 10;
+  const readMax = Number(env.RATE_LIMIT_READ_MAX) > 0
+    ? Number(env.RATE_LIMIT_READ_MAX) : 60;
+  const maxConcurrentWrites = Number(env.MAX_CONCURRENT_WRITES) > 0
+    ? Number(env.MAX_CONCURRENT_WRITES) : 2;
+  let inFlightWrites = 0;
 
   function meta(st, saltSource) {
     return {
@@ -543,7 +614,26 @@ function createHandler(deps) {
         'this deployment is serve-only and has no raw-layer access');
     }
 
+    // Public demo endpoints: brake abuse before parsing or storing.
+    const verdict = rateLimit(
+      (isIngestRoute ? 'w:' : 'r:') + clientIp(event),
+      isIngestRoute ? writeMax : readMax);
+    if (!verdict.allowed) {
+      return respond(429, {
+        error: 'rate limit exceeded: this is a public demo endpoint; ' +
+          'slow down and retry later',
+        code: 'RATE_LIMITED'
+      }, { 'Retry-After': String(verdict.retryAfterSec) });
+    }
+    if (isIngestRoute && inFlightWrites >= maxConcurrentWrites) {
+      return respond(429, {
+        error: 'too many concurrent writes on this demo endpoint; retry shortly',
+        code: 'RATE_LIMITED'
+      }, { 'Retry-After': '5' });
+    }
+
     try {
+      if (isIngestRoute) inFlightWrites++;
       if (routeKey === 'POST /ingest') return await postIngest(parseBody(event));
       if (routeKey === 'POST /pseudonymize') {
         return await postPseudonymize(parseBody(event));
@@ -564,6 +654,8 @@ function createHandler(deps) {
       }
       console.error('api: failed:', err.message);
       return fail(500, 'INTERNAL', 'internal error');
+    } finally {
+      if (isIngestRoute && inFlightWrites > 0) inFlightWrites--;
     }
   };
 }
@@ -574,3 +666,4 @@ exports.handler = async (event) => {
   return defaultHandler(event);
 };
 exports.createHandler = createHandler;
+exports.createRateLimiter = createRateLimiter;

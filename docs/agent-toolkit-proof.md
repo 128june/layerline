@@ -73,3 +73,20 @@ Deployment review performed against the skill's guidance:
 
 Outcome: no deployment-breaking issues found; the CSP tightening note
 above is the one recorded follow-up.
+
+## Gen 2 backend built with the skill (2026-12-30)
+
+Following the skill's Gen 2 references (scaffolding, auth-backend,
+data-schema, storage, functions, functions-apis, frontend-config,
+hosting), the full-stack backend was then defined in TypeScript
+under `amplify/`: `defineAuth` (email sign-in), `defineData`
+(`Run` read model, owner + guest-read rules, authenticated
+`ingestRun` custom mutation), `defineStorage` (mart artifacts),
+`defineFunction` (ingest handler reusing `backend/api`), all wired
+through `defineBackend()` in `amplify/backend.ts`. Boundary stores
+(raw bucket, crosswalk, salt secret) are imported by name via CDK
+and granted to the ingest function only. Verified locally:
+`npm run typecheck` clean, client bundle builds in demo mode
+without `amplify_outputs.json`, 65 existing tests pass. Deployment
+(sandbox / pipeline-deploy) is approval-gated; see
+`docs/amplify-gen2-migration.md` for the rollout order.

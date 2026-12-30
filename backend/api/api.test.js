@@ -379,6 +379,52 @@ const RAW_CSV =
       (err) => err.code === 'ObjectExists');
   });
 
+  await checkAsync('rate limit: writes capped per IP, 429 + Retry-After', async () => {
+    const env = Object.assign({}, ENV, {
+      RATE_LIMIT_WRITE_MAX: '2', RATE_LIMIT_READ_MAX: '3',
+      RATE_LIMIT_WINDOW_MS: '60000'
+    });
+    const handler = createHandler({ stores: makeStores(), env, mode: 'all' });
+    const from = (ip) => ({
+      httpMethod: 'POST', rawPath: '/ingest', queryStringParameters: {},
+      requestContext: { http: { method: 'POST', sourceIp: ip } },
+      body: JSON.stringify({ rawText: 'a,b\n1,2\n', contentType: 'text/csv' })
+    });
+    assert.strictEqual((await handler(from('1.2.3.4'))).statusCode, 201);
+    assert.strictEqual((await handler(from('1.2.3.4'))).statusCode, 201);
+    const blocked = await handler(from('1.2.3.4'));
+    assert.strictEqual(blocked.statusCode, 429, blocked.body);
+    assert.strictEqual(JSON.parse(blocked.body).code, 'RATE_LIMITED');
+    assert.ok(Number(blocked.headers['Retry-After']) >= 1);
+    // A different IP is unaffected; reads have their own budget.
+    assert.strictEqual((await handler(from('5.6.7.8'))).statusCode, 201);
+    const read = {
+      httpMethod: 'GET', rawPath: '/runs', queryStringParameters: {},
+      requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' } },
+      body: ''
+    };
+    assert.strictEqual((await handler(read)).statusCode, 200);
+  });
+
+  await checkAsync('rate limit: window resets after expiry', async () => {
+    let t = 1000000;
+    const env = Object.assign({}, ENV, {
+      RATE_LIMIT_WRITE_MAX: '1', RATE_LIMIT_WINDOW_MS: '1000'
+    });
+    const handler = createHandler({
+      stores: makeStores(), env, mode: 'all', now: () => t
+    });
+    const post = () => handler({
+      httpMethod: 'POST', rawPath: '/ingest', queryStringParameters: {},
+      requestContext: { http: { method: 'POST', sourceIp: '9.9.9.9' } },
+      body: JSON.stringify({ rawText: 'a,b\n1,2\n', contentType: 'text/csv' })
+    });
+    assert.strictEqual((await post()).statusCode, 201);
+    assert.strictEqual((await post()).statusCode, 429);
+    t += 1001;
+    assert.strictEqual((await post()).statusCode, 201);
+  });
+
   console.log('\nAll ' + passed + ' checks passed.');
 })().catch((err) => {
   console.error(err);

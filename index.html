@@ -16,6 +16,7 @@
       <a href="#ingest" data-nav="ingest"><b>1</b> Ingest <span class="ko">입수</span></a>
       <a href="#process" data-nav="process"><b>2</b> Process <span class="ko">가공</span></a>
       <a href="#serve" data-nav="serve"><b>3</b> Serve <span class="ko">서빙</span></a>
+      <span id="auth-box" class="auth-box"></span>
     </div>
   </div>
 </nav>
@@ -90,13 +91,18 @@
       proposes a sensitivity classification per column, and lets you pick the subject key —
       any identifier column, or several combined — then runs the table through the same
       boundary shown in Step 2 (Process): delete, generalize, tokenize, hold-for-review.</p>
+    <p class="demo-notice"><strong>Public demo — do not submit real personal data.</strong>
+      The storage endpoints behind this page are unauthenticated demo endpoints
+      (per-IP rate-limited). Use synthetic or open data only; a production
+      deployment must put authentication and throttling in front of the boundary.
+      공개 데모입니다 — 실제 개인정보를 투입하지 마세요.</p>
 
     <div class="preset-block">
       <div class="preset-text">
         <b>Live open-data preset · 실시간 오픈데이터 프리셋</b>
         <p>Fetch the USGS earthquake feed (last 7 days, updated every minute, no API key)
-          and watch real rows cross the boundary: <code>event_id</code> is the subject key
-          here (not <code>member_key</code>) and is tokenized through the same generic pipeline,
+          and watch real rows cross the boundary: <code>event_id</code> is the designated subject key
+          here and is tokenized through the same generic pipeline,
           <code>place</code> · <code>url</code> dissolve, precise coordinates and exact
           time are generalized, and the dots settle into a magnitude-band × day mart.
           지진 데이터는 개인정보가 아닙니다 — 이 프리셋은 실제 오픈데이터로
@@ -123,7 +129,7 @@
       </div>
       <div class="ingest-block">
         <label for="ingest-paste">Paste CSV / TSV / JSON</label>
-        <textarea id="ingest-paste" rows="5" placeholder="member_key,name,phone,amount"></textarea>
+        <textarea id="ingest-paste" rows="5" placeholder="subject_id,name,phone,amount"></textarea>
         <div class="row">
           <button id="ingest-parse" type="button">Parse paste</button>
           <button id="ingest-sample" type="button" class="ghost">Load sample CSV</button>
@@ -178,7 +184,7 @@
       delete, generalize, tokenize, or keep. Click a column to inspect it.
       Direct identifiers stop at the boundary. The tokenized column is a policy-chosen
       <strong>subject key</strong> — any identifier column, or a combination of columns.
-      In this sample schema it is <code>member_key</code>, crossing only as a pseudonym (<code>gif</code>).</p>
+      It crosses only as a pseudonym (<code>gif</code>).</p>
     <div class="legend">
       <span><i class="dot dot-identifier"></i>Identifier 식별자</span>
       <span><i class="dot dot-quasi"></i>Quasi-identifier 준식별자</span>
@@ -191,7 +197,7 @@
       <aside id="policy-panel" class="policy-panel"></aside>
     </div>
     <div id="ontology-cards" class="ontology-cards"></div>
-    <p class="note">Terminology, precisely: replacing the subject key (here <code>member_key</code>) with a <code>gif</code> is
+    <p class="note">Terminology, precisely: replacing the designated subject key with a <code>gif</code> is
       <strong>pseudonymization</strong> (가명처리), not encryption — the pseudonym is stable so time-series
       analysis still works, and pseudonymized data remains personal data under privacy law.
       <strong>Encryption</strong> applies inside the boundary: raw data and the crosswalk are
@@ -202,9 +208,9 @@
     <p class="eyebrow">Step 2 · Rotating salt</p>
     <h2>14 days of rotating salt, one stable pseudonym <span class="ko">일별 salt 롤링 · gif 유지</span></h2>
     <p class="section-lede">The salt rotates every day, so
-      <code>daily_hash = HMAC(salt_D, subject_key)</code> changes daily — here the subject key
-      is <code>member_key</code>, but any identifier column can play that role, each with its
-      own crosswalk namespace. The crosswalk (<code>daily_hash → gif</code>) bridges yesterday's
+      <code>daily_hash = HMAC(salt_D, subject_key)</code> changes daily. The subject key is
+      a matter of key composition: any identifier column, or a combination of columns,
+      can be designated, each with its own crosswalk namespace. The crosswalk (<code>daily_hash → gif</code>) bridges yesterday's
       hash to the same <code>gif</code> — as long as the subject returns within the 7-day window.
       Stay away longer and you are forgotten: a new <code>gif</code> is issued.</p>
     <div class="scrubber">
@@ -266,7 +272,7 @@
 </div>
 
   <footer class="foot">
-    <p>Layerline prototype v0 — local static demo. Salts and gifs are deterministic for reproducibility;
+    <p><strong>Public demo:</strong> unauthenticated, rate-limited demo endpoints — never submit real personal data; production requires authentication and throttling. Layerline prototype v0 — Salts and gifs are deterministic for reproducibility;
       production holds keys in KMS/Secrets Manager, issues random UUID gifs, and runs the boundary
       as Lambda with S3 raw storage and DynamoDB metadata. Live at
       layerline.amplify.app; backend storage activates when config.js endpoints are set.</p>
@@ -276,6 +282,7 @@
 <script src="config.js"></script>
 <script src="engine.js"></script>
 <script src="usgs-snapshot.js"></script>
+<script src="amplify-client.js"></script>
 <script src="app.js"></script>
 <script src="dots.js"></script>
 </body>

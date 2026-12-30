@@ -240,8 +240,8 @@
   }).join('') +
     '<div class="ontology-card"><b>Relation</b><span>Member —performs→ Event. ' +
     'In L2 the join key is the gif pseudonym; the plaintext subject key never leaves L1. ' +
-    'member_key is only this schema\'s subject key — policy can assign that role to any ' +
-    'identifier column or combination.</span></div>';
+    'The subject key is a matter of key composition — policy can assign that role to any ' +
+    'identifier column or combination of columns.</span></div>';
 
   /* ---------- Timeline ---------- */
   var KIND_LABEL = {
@@ -385,8 +385,8 @@
     s.rejectTotal + ' rejected. Nothing is silently dropped.</p></div>' +
     '<div><h3>Policy checks</h3><ul class="check-list">' +
     '<li class="blocked"><code>name</code>, <code>phone</code> blocked at the boundary (deleted in L1)</li>' +
-    '<li>Subject key <code>member_key</code> crosses only as <code>gif</code> pseudonym ' +
-    '(any identifier column can be the subject key)</li>' +
+    '<li>The designated subject key crosses only as <code>gif</code> pseudonym ' +
+    '(any identifier column, or combination, can be designated)</li>' +
     '<li><code>birth_date</code> → age band, <code>region_detail</code> → province/city</li>' +
     '<li>Crosswalk retention enforced: ' + s.prunedTotal +
     ' expired entries pruned over 14 days</li>' +
@@ -474,7 +474,7 @@
       '<p class="hint">Name-pattern proposal only — a human confirms before policies attach. ' +
       'Unknown columns default to <b>review</b>, never to silent pass-through. ' +
       'The subject key is a policy choice, not a fixed column: any identifier ' +
-      '(member_key here, event_id in the USGS preset, a bike id, a building name) ' +
+      '(event_id in the USGS preset, a bike id, a building name) ' +
       'can play that role.</p>' + runControls + '</div>' +
       '<div><h3>Preview (first ' + preview.length + ' rows)</h3>' +
       '<div class="preview-scroll">' + previewHtml + '</div></div></div>';
@@ -598,6 +598,45 @@
   function saveRunToBackend(raw, headers, tableRows, subjectKeys, columnPolicies) {
     var box = $('ingest-save-result');
     if (!box) return;
+    /* Amplify Gen 2 path: when the backend is deployed, boundary
+       writes go through the authenticated ingestRun mutation.
+       Anonymous visitors keep the browser demo; storing a run
+       requires sign-in. The legacy public endpoint below is only
+       a fallback until the Gen 2 backend ships. */
+    var amp = window.LayerlineAmplify;
+    if (amp && amp.configured) {
+      if (!raw || typeof raw.text !== 'string') {
+        box.innerHTML = '<p class="hint">No captured original to store ' +
+          'byte-for-byte, so nothing was saved.</p>';
+        return;
+      }
+      setRunInfo({ storage: 'Amplify 인증 입수 중…' });
+      box.innerHTML = '<p class="hint">Saving via authenticated ' +
+        'Amplify ingest…</p>';
+      amp.ingest({
+        rawText: raw.text,
+        filename: raw.filename || undefined,
+        contentType: raw.contentType || undefined,
+        sourceUrl: raw.sourceUrl || undefined,
+        source: raw.source || 'web-ingest',
+        headers: headers,
+        rows: tableRows,
+        subjectKeys: subjectKeys,
+        columnPolicies: columnPolicies
+      }).then(function (data) {
+        var run = data.run || {};
+        setRunInfo({ storage: 'Amplify 저장 완료 · run ' + run.runId,
+          sha256: run.rawSha256 || (runInfo && runInfo.sha256) });
+        box.innerHTML = '<div class="ok">Stored via Amplify. Run <code>' +
+          esc(run.runId) + '</code> — original preserved byte-for-byte. ' +
+          'See it under <a href="#serve">Step 3 · Serve — stored runs</a>.</div>';
+      }).catch(function (err) {
+        setRunInfo({ storage: '저장 안 됨 (브라우저 결과만 유지)' });
+        box.innerHTML = '<div class="err"><b>Not stored:</b> ' +
+          esc(err.message) + '</div>';
+      });
+      return;
+    }
     var endpoint = String(CONFIG.apiEndpoint || '').trim().replace(/\/$/, '');
     if (!endpoint) {
       setRunInfo({ storage: '브라우저 모드 (저장 안 됨, 새로고침 시 소멸)' });
@@ -1074,6 +1113,43 @@
     var listBox = $('runs-list');
     var detailBox = $('runs-detail');
     if (!listBox) return;
+    /* Amplify Gen 2 read model: guest-readable Run metadata via
+       defineData. Falls through to the legacy serve endpoint only
+       when the backend is not deployed yet. */
+    var amp = window.LayerlineAmplify;
+    if (amp && amp.configured) {
+      listBox.innerHTML = '<p class="hint">Loading stored runs…</p>';
+      amp.listRuns(20).then(function (runs) {
+        if (!runs.length) {
+          listBox.innerHTML = '<p class="hint">No stored runs yet. ' +
+            'Sign in, ingest a table in Step 1 and run it through ' +
+            'the boundary.</p>';
+          return;
+        }
+        listBox.innerHTML = '<table class="plain"><tr><th>Created</th>' +
+          '<th>Source</th><th>Raw → conformed</th><th>Original</th></tr>' +
+          runs.map(function (r) {
+            var stats = typeof r.stats === 'string'
+              ? JSON.parse(r.stats || '{}') : (r.stats || {});
+            return '<tr><td>' + esc(String(r.createdAt || '').slice(0, 16)
+                .replace('T', ' ')) + '</td><td>' + esc(r.source || '') +
+              (r.filename ? ' · ' + esc(r.filename) : '') + '</td><td>' +
+              esc(stats.rawTotal != null ? stats.rawTotal : '?') + ' → ' +
+              esc(stats.conformedTotal != null ? stats.conformedTotal : '?') +
+              '</td><td>' + esc(r.rawBytes || '?') + ' B · <code>' +
+              esc(String(r.rawSha256 || '').slice(0, 12)) +
+              '…</code></td></tr>';
+          }).join('') + '</table>' +
+          '<p class="hint">Run metadata served by Amplify Data ' +
+          '(guest read); originals stay in the raw layer, unreachable ' +
+          'from this page.</p>';
+      }).catch(function (err) {
+        listBox.innerHTML = '<div class="err"><b>Could not load runs:</b> ' +
+          esc(err.message) + '</div>';
+      });
+      if (detailBox) detailBox.innerHTML = '';
+      return;
+    }
     var endpoint = serveEndpoint();
     if (!endpoint) {
       listBox.innerHTML = '<p class="hint">Browser mode: no storage API ' +
@@ -1214,6 +1290,49 @@
   applyRoute(false);
   // Deep link to a section: scroll once layout exists.
   if (routeFromHash().section) applyRoute(true);
+
+  /* ---------- Amplify auth box (nav) ----------
+     Visible only when the Gen 2 backend is deployed. Sign-in gates
+     boundary writes; the demo itself never requires an account. */
+  (function initAuthBox() {
+    var box = $('auth-box');
+    var amp = window.LayerlineAmplify;
+    if (!box || !amp || !amp.configured) return;
+    function render(user) {
+      if (user) {
+        box.innerHTML = '<span class="auth-user">' + esc(user.username) +
+          '</span> <button type="button" class="ghost" id="auth-out">' +
+          'Sign out</button>';
+        $('auth-out').addEventListener('click', function () {
+          amp.signOut().then(function () { render(null); });
+        });
+      } else {
+        box.innerHTML = '<button type="button" class="ghost" id="auth-in">' +
+          'Sign in to store runs</button>';
+        $('auth-in').addEventListener('click', function () {
+          var email = window.prompt('Email');
+          if (!email) return;
+          var password = window.prompt('Password (new account? leave ' +
+            'blank to register first)');
+          var flow = password
+            ? amp.signIn(email, password)
+            : amp.signUp(email, window.prompt('Choose a password') || '')
+                .then(function () {
+                  return amp.confirmSignUp(email,
+                    window.prompt('Confirmation code from email') || '');
+                })
+                .then(function () {
+                  return amp.signIn(email,
+                    window.prompt('Password') || '');
+                });
+          flow.then(function () { return amp.currentUser(); })
+            .then(render)
+            .catch(function (err) { window.alert(err.message); });
+        });
+      }
+    }
+    amp.currentUser().then(render);
+  })();
 
   window.LayerlineRouter = {
     current: function () { return currentRoute; },

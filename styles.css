@@ -39,6 +39,8 @@ main.wrap { padding-top: 28px; padding-bottom: 40px; }
 .section-lede { color: var(--muted); max-width: 820px; margin: 0 0 18px; }
 .note { background: #fff8e6; border: 1px solid #f2dfa7; border-radius: 10px;
   padding: 12px 16px; font-size: 14px; margin: 18px 0 0; }
+.demo-notice { background: #fdecec; border: 1px solid #f3b8b8; border-radius: 10px;
+  padding: 12px 16px; font-size: 14px; margin: 0 0 18px; max-width: 820px; }
 
 /* Lineage */
 .legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); margin-bottom: 12px; }

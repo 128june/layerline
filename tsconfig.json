@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "types": [
+      "node",
+      "aws-lambda"
+    ],
+    "allowImportingTsExtensions": true
+  },
+  "exclude": [
+    "node_modules"
+  ],
+  "include": [
+    "amplify/**/*.ts",
+    "src/**/*.ts"
+  ]
+}

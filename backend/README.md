@@ -13,8 +13,10 @@ ingest 201 저장, serve `GET /runs` 200, fetch-proxy 사설 IP 403 거부.
 `amplify.yml`의 artifacts에는 `backend/`와 `test/`가 포함되지 않으므로
 이 폴더는 정적 사이트로 배포되지 않는다.
 
-남은 한계(정직하게): Function URL은 공개 엔드포인트라 인증·스로틀링이
-아직 없고, 이는 후속 과제다(API Gateway 스로틀링/인증 검토). 함수별
+남은 한계(정직하게): Function URL은 공개 데모 엔드포인트라 인증이 없다.
+api 핸들러에 IP 단위 레이트리밋(쓰기 10/분, 읽기 60/분, 429+Retry-After)과
+동시 쓰기 상한을 넣었지만 이는 남용 방지 브레이크일 뿐 접근 통제가 아니다.
+실제 개인정보 투입 금지. 운영 시 API Gateway/WAF 인증·스로틀링이 필수다. 함수별
 reserved concurrency도 걸지 못했다 — 계정 동시성 한도가 10이라 예약하면
 나머지 함수가 굶으므로, 지금은 계정 한도 자체가 비용·남용의 상한이다.
 
@@ -229,8 +231,10 @@ cd backend/fetch-proxy && zip -r /tmp/layerline-fetch-proxy.zip index.js validat
   역할 ingest, `CROSSWALK_TABLE`, `LAYERLINE_SALT_SECRET_ARN`.
 - `layerline-fetch-proxy`: 핸들러 `index.handler`, 기본 역할.
 - 런타임 Node.js 20+, 메모리 256MB, 타임아웃 30초(api)/15초(proxy).
-- 노출: API Gateway HTTP API(권장, 스로틀링 설정) 또는 Lambda
-  Function URL(간단하지만 스로틀링 없음 — 해커톤 데모 한정).
+- 노출: API Gateway HTTP API(권장, 인증+스로틀링) 또는 Lambda
+  Function URL(해커톤 데모 한정, 핸들러 내장 IP 레이트리밋만 있음).
+  레이트리밋 조정: `RATE_LIMIT_WRITE_MAX`/`RATE_LIMIT_READ_MAX`/
+  `RATE_LIMIT_WINDOW_MS`/`MAX_CONCURRENT_WRITES` 환경변수.
   CORS는 핸들러가 반환하므로 게이트웨이 쪽 CORS와 중복 설정하지 않는다.
 
 ### 4. 프론트 연결

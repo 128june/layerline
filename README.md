@@ -15,10 +15,12 @@ pseudonymized data flows out to the conformed layer and mart, where analysts
 can query freely. The system you must defend like a vault shrinks to the
 boundary.
 
-The tokenized column is a policy-chosen **subject key** — any identifier
-column, or a combination of columns (composite key). The built-in sample
-uses `member_key`; the USGS preset uses `event_id`; an ingested table picks
-its own in the ingestion panel. Each subject key gets its own crosswalk
+The tokenized column is a policy-chosen **subject key**: a matter of key
+composition, not a fixed column. Any identifier column, or a combination
+of columns (composite key), can be designated as the key — the USGS
+preset designates `event_id`, an ingested table picks its own in the
+ingestion panel, and the built-in sample schema's choice is just one
+example. Each subject key gets its own crosswalk
 namespace, so the same value under two subject keys never resolves to the
 same token.
 
@@ -37,7 +39,7 @@ separately). Re-identification is out of scope by design.
 ```mermaid
 flowchart TB
     subgraph L0["L0 · Raw (immutable)"]
-        raw[("ev_member<br/>subject key (member_key) = plaintext")]
+        raw[("raw events<br/>subject key = plaintext")]
     end
     subgraph L1["L1 · Pseudonymization boundary"]
         ext["Extract plaintext → temp area<br/>(deleted after run)"]
@@ -62,8 +64,7 @@ Around the pipeline:
 - **Lineage & ontology (light).** Every column is mapped to a concept
   (Member, Event, …) and a sensitivity class (identifier / quasi-identifier /
   general). The lineage graph shows direct identifiers stopping at the
-  boundary while the subject key (`member_key` in the sample) crosses only
-  as `gif`.
+  boundary while the subject key crosses only as `gif`.
 - **Governance (light).** Each column carries a policy — delete, generalize,
   tokenize, keep — plus retention. A policy report lists rejected rows with
   reasons; nothing is silently dropped.
@@ -89,6 +90,23 @@ Around the pipeline:
   is badged as an offline snapshot. Earthquake data is **not** personal
   data — the preset demonstrates the pipeline structure on live open data.
   Data: U.S. Geological Survey (USGS), US public domain.
+
+### Amplify Gen 2 backend (defined, rollout pending)
+
+The full-stack backend is declared in TypeScript under `amplify/`
+(Agent Toolkit Amplify skill, Gen 2): `defineAuth` (email sign-in,
+Cognito), `defineData` (AppSync + DynamoDB `Run` read model — owner
+CRUD, guest read-only history), `defineStorage` (published mart
+artifacts only), and `defineFunction` (the authenticated `ingestRun`
+mutation, reusing the same `backend/api` boundary code). Boundary
+writes require sign-in; the sample/USGS demo stays anonymous.
+
+The raw bucket, boundary mart bucket, crosswalk table and salt
+secret deliberately stay hand-managed with their existing policies;
+`amplify/backend.ts` imports them by name and grants only the ingest
+function access. No serving path can read originals. Design,
+verification status and the approval-gated rollout order:
+[docs/amplify-gen2-migration.md](docs/amplify-gen2-migration.md).
 
 ## Pages
 
@@ -116,11 +134,11 @@ scene survive page switches; legacy section hashes like `#lineage` or
 | Daily salt rotation + crosswalk bridge | The hash changes every day, so a leaked hash or salt exposes only its window — yet the same member keeps the same `gif`, so time-series analysis works. Past data is never re-transformed; rotation cost is proportional to today's members. |
 | 7-day return window, then forgetting | Return within 7 days and you are the same `gif`; stay away longer and a new `gif` is issued. Linkability is a policy knob, not an accident. |
 | Crosswalk entries pruned after the window | Salt rolling only limits blast radius if old `daily_hash → gif` mappings are actually deleted. |
-| HMAC-SHA256, not `SHA256(salt + key)` | Subject-key values (e.g. `member_key`) are often low-entropy sequential IDs; with a leaked salt, plain hashing falls to enumeration. HMAC with a managed secret key does not. |
+| HMAC-SHA256, not `SHA256(salt + key)` | Subject-key values are often low-entropy sequential IDs; with a leaked salt, plain hashing falls to enumeration. HMAC with a managed secret key does not. |
 | Random UUID `gif` in production | The pseudonym must not be derivable from the identifier. (The prototype is deterministic for reproducibility.) |
 | Writer/reader split | Only co-register touches plaintext and keys. Transform receives `daily_hash` payloads and joins the crosswalk — it cannot see plaintext even if compromised. |
 | Idempotent reruns, no backfill after salt disposal | Re-running a day reuses the same `gif`. Once a salt is destroyed, that day cannot be reproduced — a deliberate design decision, stated up front. |
-| Subject key is a policy choice, not a fixed column | The boundary does not require `member_key` to exist: any identifier column (or combination) can be tokenized, each in its own crosswalk namespace. The sample uses `member_key`, the USGS preset `event_id`, ingested tables choose at run time. |
+| Subject key is a policy choice, not a fixed column | Key composition, not a fixed column: any identifier column (or combination) can be designated as the subject key, each in its own crosswalk namespace. The USGS preset designates `event_id`; ingested tables choose at run time. |
 | No login, no re-identification feature | Judges (and analysts) should reach the mart without friction; turning a `gif` back into a person is exactly what the system must not do. |
 
 ## Run locally
@@ -225,8 +243,14 @@ ingest stores and returns 201, serve `GET /runs` returns 200, and the
 fetch proxy rejects private-IP URLs with 403. Details in
 `backend/README.md`.
 
-Honest limits: the Function URLs are public endpoints — authentication
-and throttling are follow-up work (API Gateway), and per-function
+**Demo mode — read before ingesting.** The Function URLs are public
+demo endpoints with no authentication. Per-IP rate limiting (writes
+10/min, reads 60/min), an in-flight write cap, and body/row caps brake
+abuse, but they are not access control. **Never submit real personal
+data to this demo.** Production deployment requires authentication and
+edge throttling (API Gateway / WAF) in front of the boundary.
+
+Honest limits: authentication is follow-up work (API Gateway), and per-function
 reserved concurrency is not set because the account concurrency limit
 is 10, so the account limit itself is the current cost/abuse ceiling.
 **Cost guardrails**: AWS Budgets alert is set; everything is sized for

@@ -1316,6 +1316,10 @@
           '<button type="submit" class="ghost">Sign in to store runs</button>' +
           '<button type="button" class="ghost" id="auth-register">' +
           'Register</button>' +
+          '<input type="text" id="auth-code" placeholder="Email code" ' +
+          'inputmode="numeric" autocomplete="one-time-code" hidden>' +
+          '<button type="button" class="ghost" id="auth-confirm" hidden>' +
+          'Confirm</button>' +
           '<span class="auth-msg" id="auth-msg" role="status"></span></form>';
         var msg = function (t) { $('auth-msg').textContent = t; };
         $('auth-form').addEventListener('submit', function (ev) {
@@ -1333,10 +1337,17 @@
           msg('Registering…');
           amp.signUp(email, password)
             .then(function () {
-              msg('Check email for the confirmation code, then sign in.');
-              return amp.confirmSignUp(email,
-                window.prompt('Confirmation code from email') || '');
+              $('auth-code').hidden = false;
+              $('auth-confirm').hidden = false;
+              msg('Enter the confirmation code from email, then Confirm.');
             })
+            .catch(function (err) { msg(err.message); });
+        });
+        $('auth-confirm').addEventListener('click', function () {
+          var email = $('auth-email').value;
+          var password = $('auth-password').value;
+          msg('Confirming…');
+          amp.confirmSignUp(email, $('auth-code').value)
             .then(function () { return amp.signIn(email, password); })
             .then(function () { return amp.currentUser(); })
             .then(render)

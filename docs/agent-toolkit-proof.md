@@ -90,3 +90,23 @@ and granted to the ingest function only. Verified locally:
 without `amplify_outputs.json`, 65 existing tests pass. Deployment
 (sandbox / pipeline-deploy) is approval-gated; see
 `docs/amplify-gen2-migration.md` for the rollout order.
+
+## Official CLI install (2026-12-30)
+
+Run in AWS CloudShell (ap-southeast-2) with the official Agent
+Toolkit CLI:
+
+```
+$ aws agent-toolkit add-skill --skill-name aws-amplify --region us-east-1 --agent universal
+  Installed aws-amplify (v3) to Universal (Codex, Devin, Gemini CLI, OpenCode, Windsurf) — ~/.agents/skills.
+$ aws agent-toolkit list-installed-skills --region us-east-1
+{
+    "skills": [
+        {
+            "agent": "Universal (Codex, Devin, Gemini CLI, OpenCode, Windsurf)",
+            "name": "aws-amplify",
+            "path": "/home/cloudshell-user/.agents/skills/aws-amplify/SKILL.md"
+        }
+    ]
+}
+```

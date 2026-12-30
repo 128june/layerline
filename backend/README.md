@@ -1,24 +1,31 @@
-# Layerline backend — Lambda + 저장 층 배포 준비
+# Layerline backend — Lambda + 저장 층 (배포 완료)
 
 정적 프론트(Amplify Hosting, https://layerline.amplify.app,
 ap-southeast-2)와 분리된 Lambda들과 저장 층의 코드·배포 절차다.
-**프론트는 배포됐지만 이 백엔드는 아직 배포되지 않았다.** 아래 절차는
-AWS 계정 소유자가 콘솔/CLI로 실행한다. 배포 전까지 앱은 브라우저
-모드(저장 없음)로 동작하고, UI가 그 사실을 표시한다.
+**프론트와 이 백엔드 모두 ap-southeast-2에 배포됐다.** Lambda 4개
+(api ingest/serve, pseudonymize, fetch-proxy)가 Function URL로 공개돼
+있고 `../config.js`에 엔드포인트가 채워져 있다. 스모크 테스트 통과:
+ingest 201 저장, serve `GET /runs` 200, fetch-proxy 사설 IP 403 거부.
+아래 절차는 재배포·재현용 기록이다.
 
 백엔드는 Amplify Gen 2(`amplify/` 정의)를 쓰지 않는다. Lambda를 별도로
 배포하고 프론트는 `../config.js`의 엔드포인트 URL로만 연결한다.
 `amplify.yml`의 artifacts에는 `backend/`와 `test/`가 포함되지 않으므로
 이 폴더는 정적 사이트로 배포되지 않는다.
 
+남은 한계(정직하게): Function URL은 공개 엔드포인트라 인증·스로틀링이
+아직 없고, 이는 후속 과제다(API Gateway 스로틀링/인증 검토). 함수별
+reserved concurrency도 걸지 못했다 — 계정 동시성 한도가 10이라 예약하면
+나머지 함수가 굶으므로, 지금은 계정 한도 자체가 비용·남용의 상한이다.
+
 ## 구성
 
 | 구성요소 | 역할 | 상태 |
 |---|---|---|
-| `fetch-proxy/` | 입수 URL fetch를 서버 측에서 수행 (CORS 우회, SSRF 방어) | 구현 완료 |
-| `api/` (ingest 모드) | 원본 저장 + 가공 + 실행 기록, 재처리 | 구현 완료, 미배포 |
-| `api/` (serve 모드) | 실행 이력·마트 조회 (읽기 전용) | 구현 완료, 미배포 |
-| `pseudonymize/` | 샘플 스키마 가명처리 API | 구현 완료, 미배포 |
+| `fetch-proxy/` | 입수 URL fetch를 서버 측에서 수행 (CORS 우회, SSRF 방어) | 배포 완료 |
+| `api/` (ingest 모드) | 원본 저장 + 가공 + 실행 기록, 재처리 | 배포 완료 |
+| `api/` (serve 모드) | 실행 이력·마트 조회 (읽기 전용) | 배포 완료 |
+| `pseudonymize/` | 샘플 스키마 가명처리 API | 배포 완료 |
 | `shared/` | 경계 로직(boundary)과 저장 어댑터(stores) | api/pseudonymize 공용 |
 | `iam/` | 역할 정책·raw 버킷 정책 JSON | 배포 시 ACCOUNT_ID 치환 |
 

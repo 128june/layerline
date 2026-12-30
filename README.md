@@ -215,36 +215,36 @@ Hosting, ap-southeast-2 — the free plan does not offer Seoul; main
 pushes auto-deploy). `amplify.yml` mirrors the verified console build
 settings (install `true`, build = engine+USGS tests, output `.`).
 
-The backend is implemented but **not yet deployed**; until the
-endpoints are set in `config.js` the app runs in browser mode and
-stores nothing. Remaining steps for the AWS account owner, detailed
-in `backend/README.md`:
+The backend is **deployed** in ap-southeast-2: raw/mart S3 buckets
+(Block Public Access, SSE, versioning, raw bucket policy), DynamoDB
+crosswalk (TTL) + runs tables, a Secrets Manager master secret, and
+four Lambdas — `backend/api/` twice (ingest role / serve role per
+`backend/iam/`), `backend/fetch-proxy/`, `backend/pseudonymize/` —
+behind Function URLs wired into `config.js`. Smoke tests passed:
+ingest stores and returns 201, serve `GET /runs` returns 200, and the
+fetch proxy rejects private-IP URLs with 403. Details in
+`backend/README.md`.
 
-1. Create raw/mart S3 buckets (Block Public Access, SSE, versioning,
-   raw bucket policy), DynamoDB crosswalk (TTL) + runs tables, and
-   the Secrets Manager master secret.
-2. Deploy `backend/api/` twice — ingest role and serve role per
-   `backend/iam/` — plus `backend/fetch-proxy/` and optionally
-   `backend/pseudonymize/`, behind API Gateway or Function URLs.
-3. Set `apiEndpoint` / `serveApiEndpoint` / `fetchProxyEndpoint` in
-   `config.js` and push; verify stored runs appear in Step 3 and a
-   CORS-blocked URL ingests while private-IP URLs are rejected.
-4. **Cost guardrails**: AWS Budgets alert is set; everything is sized
-   for free-tier usage (Secrets Manager ~US$0.40/month is the first
-   non-free item).
-5. **Submission package**: public URL, repo link, 3-minute demo video,
-   English article (500+ words incl. operating cost), workplace-efficiency
-   tag, Agent Toolkit evidence.
+Honest limits: the Function URLs are public endpoints — authentication
+and throttling are follow-up work (API Gateway), and per-function
+reserved concurrency is not set because the account concurrency limit
+is 10, so the account limit itself is the current cost/abuse ceiling.
+**Cost guardrails**: AWS Budgets alert is set; everything is sized for
+free-tier usage (Secrets Manager ~US$0.40/month is the first non-free
+item). **Submission package** still to finish: 3-minute demo video,
+English article (500+ words incl. operating cost),
+workplace-efficiency tag, Agent Toolkit evidence.
 
 ## Prototype simplifications (production differences)
 
 - Salts/gifs are deterministic in the browser demo; production holds keys in
   KMS/Secrets Manager and issues random UUID gifs.
-- The boundary runs in the browser until the storage API endpoints are
-  configured; the Lambda implementation (raw originals byte-for-byte in
-  a dedicated S3 bucket, conformed/mart in a second bucket, DynamoDB
-  crosswalk with TTL + run metadata, ingest/serve IAM separation) is
-  implemented and tested locally but not yet deployed.
-- Ingestion fetch is browser-side until `fetchProxyEndpoint` is configured,
-  so CORS can block it; the UI says so instead of failing silently.
+- The built-in sample still runs the boundary in the browser for a
+  reproducible demo; ingested data goes through the deployed Lambda
+  implementation (raw originals byte-for-byte in a dedicated S3 bucket,
+  conformed/mart in a second bucket, DynamoDB crosswalk with TTL + run
+  metadata, ingest/serve IAM separation).
+- Ingestion URL fetch goes through the deployed fetch-proxy Lambda
+  (SSRF-guarded), so CORS no longer blocks it; if the proxy is
+  unreachable the UI falls back to a direct browser fetch and says so.
 - Sample data is synthetic. No real personal data is used anywhere.

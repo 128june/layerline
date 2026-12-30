@@ -26,8 +26,8 @@
  * These are public URLs, not secrets. Never put API keys or tokens here.
  */
 window.LAYERLINE_CONFIG = {
-  fetchProxyEndpoint: '',
-  apiEndpoint: '',
-  serveApiEndpoint: '',
-  pseudonymizeEndpoint: ''
+  fetchProxyEndpoint: 'https://w4k33tizshadxu6ob6vspjmkyi0lzhbu.lambda-url.ap-southeast-2.on.aws/',
+  apiEndpoint: 'https://zw5yrph4xtsdxk4kqrjj2or3240yxquv.lambda-url.ap-southeast-2.on.aws/',
+  serveApiEndpoint: 'https://7rnc6cq2qlvcllyyaa3pomzece0tsgrm.lambda-url.ap-southeast-2.on.aws/',
+  pseudonymizeEndpoint: 'https://h6tatdgjvjbfkhvtli5az267740gnybu.lambda-url.ap-southeast-2.on.aws/'
 };

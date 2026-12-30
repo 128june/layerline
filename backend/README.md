@@ -31,7 +31,7 @@ reserved concurrency도 걸지 못했다 — 계정 동시성 한도가 10이라
 | `shared/` | 경계 로직(boundary)과 저장 어댑터(stores) | api/pseudonymize 공용 |
 | `iam/` | 역할 정책·raw 버킷 정책 JSON | 배포 시 ACCOUNT_ID 치환 |
 
-전부 Node.js 표준 라이브러리 + Lambda 런타임(nodejs20.x+)에 번들된
+전부 Node.js 표준 라이브러리 + Lambda 런타임(nodejs22.x+)에 번들된
 AWS SDK v3만 쓴다. SDK는 지연 require라 로컬 테스트는 SDK 없이 돈다.
 
 ## 저장 층 설계

@@ -80,7 +80,7 @@ async function ingest(payload: Record<string, unknown>) {
     );
   }
   const { data, errors } = await client.mutations.ingestRun(
-    { payload: payload as never },
+    { payload: JSON.stringify(payload) as never },
     { authMode: 'userPool' },
   );
   if (errors?.length) throw new Error(errors[0].message);

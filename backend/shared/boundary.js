@@ -119,7 +119,7 @@ function issueToken() {
 // hash registered), a miss issues a new token ('new') — a subject
 // absent longer than the window is forgotten and reissued.
 async function coRegister(store, dateStr, value, masterSecret, namespace) {
-  const ns = namespace || 'member_key';
+  const ns = namespace || 'subject_id';
   const hashInput = ns + '\u0000' + String(value);
   const hashFor = (d) =>
     engine.hmacSha256Hex(saltForDate(d, masterSecret), hashInput);

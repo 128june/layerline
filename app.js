@@ -119,7 +119,7 @@
   var SENS_FILL = { identifier: '#ffe3e3', quasi: '#fff0db', general: '#e2f5e6' };
   var SENS_STROKE = { identifier: '#c92a2a', quasi: '#e67700', general: '#2b8a3e' };
   var TARGETS = [
-    { name: 'gif', from: 'member_key', label: 'pseudonymize' },
+    { name: 'gif', from: 'subject_id', label: 'pseudonymize' },
     { name: 'age_band', from: 'birth_date', label: 'generalize' },
     { name: 'region_coarse', from: 'region_detail', label: 'generalize' },
     { name: 'event_type', from: 'event_type', label: 'normalize' },
@@ -230,7 +230,7 @@
       '<dt>Policy</dt><dd>' + esc(col.policy) + '</dd>' +
       '</dl>';
   }
-  selectColumn('member_key');
+  selectColumn('subject_id');
 
   $('ontology-cards').innerHTML = E.ENTITIES.map(function (e) {
     var cols = E.COLUMNS.filter(function (c) { return c.entity === e.name; })
@@ -886,7 +886,7 @@
   });
 
   $('ingest-sample').addEventListener('click', function () {
-    var headers = ['member_key', 'name', 'phone', 'birth_date', 'region_detail',
+    var headers = ['subject_id', 'name', 'phone', 'birth_date', 'region_detail',
       'event_type', 'amount', 'event_at'];
     var lines = [headers.join(',')].concat(rows.slice(0, 24).map(function (r) {
       return headers.map(function (h) {

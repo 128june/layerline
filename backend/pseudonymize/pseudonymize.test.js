@@ -13,9 +13,9 @@ async function checkAsync(name, fn) {
   console.log('ok - ' + name);
 }
 
-function row(memberKey, eventAt) {
+function row(subjectId, eventAt) {
   return {
-    member_key: memberKey, name: '홍길동', phone: '010-0000-0000',
+    subject_id: subjectId, name: '홍길동', phone: '010-0000-0000',
     birth_date: '1991-03-14', region_detail: '서울특별시 강남구 역삼동',
     event_type: 'purchase', amount: 12000, event_at: eventAt
   };
@@ -31,12 +31,12 @@ function row(memberKey, eventAt) {
       '2026-12-01', null, store);
     assert.strictEqual(res.conformed.length, 1);
     const out = res.conformed[0];
-    assert.ok(!('member_key' in out) && !('name' in out) && !('phone' in out));
+    assert.ok(!('subject_id' in out) && !('name' in out) && !('phone' in out));
     assert.strictEqual(out.age_band, '30s');
     assert.strictEqual(out.region_coarse, '서울');
     assert.deepStrictEqual(res.rejects, [
-      { index: 1, reason: 'missing member_key' },
-      { index: 2, reason: 'invalid member_key' }
+      { index: 1, reason: 'missing subject_id' },
+      { index: 2, reason: 'invalid subject_id' }
     ]);
   });
 

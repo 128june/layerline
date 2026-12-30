@@ -4,6 +4,8 @@ A pseudonymization boundary for data pipelines, built for the
 [AWS Amplify Your Ideas hackathon](https://builder.aws.com/build/hackathons)
 (workplace-efficiency track, deadline 2027-01-16 16:59 KST).
 
+**Live app:** https://layerline.amplify.app · **Demo video:** https://youtu.be/wZmul2qHeYw · **Article:** https://builder.aws.com/content/3OCGxMF4XuPXWAc87NnrSBqAAXD/layerline-seal-the-personal-data-serve-the-mart · **Project:** https://builder.aws.com/project/3OCHFnc7Cye6pvIgOeUPRyfQUE3/layerline
+
 **The problem.** I work in data engineering. The hardest part is personal
 data: after every security incident, any analytics serving that touches
 personal data must meet the full security bar of a personal-data processing

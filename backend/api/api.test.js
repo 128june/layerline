@@ -44,7 +44,7 @@ function evt(method, path, body, query) {
 // spaces, a quoted comma, Korean text, and no trailing newline.
 // Byte identity must survive all of it.
 const RAW_CSV =
-  'member_key,name,phone,birth_date,region_detail,event_type,amount,event_at\r\n' +
+  'subject_id,name,phone,birth_date,region_detail,event_type,amount,event_at\r\n' +
   '1001,홍길동,010-1111-2222,1991-03-14,"서울특별시 강남구, 역삼동",purchase,12000,2026-12-01T10:00:00+09:00\r\n' +
   '1002,김철수,010-3333-4444,1985-07-02,부산광역시 해운대구,view,0,2026-12-01T11:00:00+09:00';
 
@@ -55,7 +55,7 @@ const RAW_CSV =
     const res = await handler(evt('POST', '/ingest', {
       rawText: RAW_CSV, filename: 'members.csv',
       contentType: 'text/csv', source: 'test-upload',
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }));
     assert.strictEqual(res.statusCode, 201, res.body);
     const body = JSON.parse(res.body);
@@ -99,14 +99,14 @@ const RAW_CSV =
     // supplied as parsed rows (original preserved regardless).
     const original = Buffer.concat([
       Buffer.from([0xC7, 0xD1, 0xB1, 0xB9, 0x00, 0xFF, 0xFE]),
-      Buffer.from('\nmember_key,event_at\n7,2026-12-01\n', 'utf8')
+      Buffer.from('\nsubject_id,event_at\n7,2026-12-01\n', 'utf8')
     ]);
     const res = await handler(evt('POST', '/ingest', {
       rawBase64: original.toString('base64'),
       filename: 'legacy.bin', contentType: 'application/octet-stream',
-      headers: ['member_key', 'event_at'],
-      rows: [{ member_key: '7', event_at: '2026-12-01' }],
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      headers: ['subject_id', 'event_at'],
+      rows: [{ subject_id: '7', event_at: '2026-12-01' }],
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }));
     assert.strictEqual(res.statusCode, 201, res.body);
     const rawKey = Array.from(st.rawObjects.map.keys())
@@ -119,12 +119,12 @@ const RAW_CSV =
     const st = makeStores();
     const handler = createHandler({ stores: st, env: ENV, mode: 'all' });
     const csvFor = (date) =>
-      'member_key,name,event_type,amount,event_at\n' +
+      'subject_id,name,event_type,amount,event_at\n' +
       '1001,홍길동,purchase,100,' + date + 'T10:00:00+09:00\n';
     const ingest = async (date) => {
       const res = await handler(evt('POST', '/ingest', {
         rawText: csvFor(date), contentType: 'text/csv',
-        subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+        subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
       }));
       assert.strictEqual(res.statusCode, 201, res.body);
       return JSON.parse(res.body);
@@ -136,7 +136,7 @@ const RAW_CSV =
     const handler2 = createHandler({ stores: st, env: ENV, mode: 'all' });
     const res7 = await handler2(evt('POST', '/ingest', {
       rawText: csvFor('2026-12-08'), contentType: 'text/csv',
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }));
     const d7 = JSON.parse(res7.body);
     assert.strictEqual(d7.conformedPreview[0].gif, gif0,
@@ -148,11 +148,11 @@ const RAW_CSV =
     const h2 = createHandler({ stores: st2, env: ENV, mode: 'all' });
     const first = JSON.parse((await h2(evt('POST', '/ingest', {
       rawText: csvFor('2026-12-01'), contentType: 'text/csv',
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }))).body);
     const d8 = JSON.parse((await h2(evt('POST', '/ingest', {
       rawText: csvFor('2026-12-09'), contentType: 'text/csv',
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }))).body);
     assert.notStrictEqual(d8.conformedPreview[0].gif,
       first.conformedPreview[0].gif);
@@ -164,7 +164,7 @@ const RAW_CSV =
     const handler = createHandler({ stores: st, env: ENV, mode: 'all' });
     const created = JSON.parse((await handler(evt('POST', '/ingest', {
       rawText: RAW_CSV, filename: 'members.csv', contentType: 'text/csv',
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }))).body);
     const runId = created.run.runId;
 
@@ -207,7 +207,7 @@ const RAW_CSV =
     const ingest = createHandler({ stores: st, env: ENV, mode: 'ingest' });
     const created = JSON.parse((await ingest(evt('POST', '/ingest', {
       rawText: RAW_CSV, contentType: 'text/csv',
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }))).body);
 
     // Spy: serve handler must never read the raw store.
@@ -273,27 +273,27 @@ const RAW_CSV =
   await checkAsync('generic ingest matches engine stats on same table', async () => {
     // Server pipeline vs browser engine: same conformed/reject counts
     // and held columns (token values differ by design).
-    const headers = ['member_key', 'name', 'phone', 'birth_date',
+    const headers = ['subject_id', 'name', 'phone', 'birth_date',
       'region_detail', 'event_type', 'amount', 'event_at', 'memo'];
     const rows = [
-      { member_key: '1', name: '가', phone: '010', birth_date: '1990-01-01',
+      { subject_id: '1', name: '가', phone: '010', birth_date: '1990-01-01',
         region_detail: '서울특별시 강남구', event_type: 'Purchase',
         amount: '₩12,000', event_at: '2026-12-01T10:00:00+09:00', memo: 'x' },
-      { member_key: '1', name: '가', phone: '010', birth_date: '1990-01-01',
+      { subject_id: '1', name: '가', phone: '010', birth_date: '1990-01-01',
         region_detail: '서울특별시 강남구', event_type: 'Purchase',
         amount: '₩12,000', event_at: '2026-12-01T10:00:00+09:00', memo: 'x' },
-      { member_key: '', name: '나', phone: '010', birth_date: '1990-01-01',
+      { subject_id: '', name: '나', phone: '010', birth_date: '1990-01-01',
         region_detail: '서울특별시 강남구', event_type: 'view',
         amount: '0', event_at: '2026-12-01T10:00:00+09:00', memo: 'y' }
     ];
     const browser = engine.runIngestedPipeline(headers, rows, {
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     });
     const st = makeStores();
     const handler = createHandler({ stores: st, env: ENV, mode: 'all' });
     const res = await handler(evt('POST', '/ingest', {
       rawText: 'placeholder-original', headers, rows,
-      subjectKeys: [{ name: 'member_key', columns: ['member_key'], target: 'gif' }]
+      subjectKeys: [{ name: 'subject_id', columns: ['subject_id'], target: 'gif' }]
     }));
     assert.strictEqual(res.statusCode, 201, res.body);
     const body = JSON.parse(res.body);
@@ -339,9 +339,9 @@ const RAW_CSV =
     const crosswalk = new stores.DynamoCrosswalkStore('layerline-crosswalk', {
       client, commands, windowDays: 7
     });
-    assert.strictEqual(await crosswalk.put('member_key', 'hash1',
+    assert.strictEqual(await crosswalk.put('subject_id', 'hash1',
       { gif: 'gif_a', date: '2026-12-01' }), null);
-    const raced = await crosswalk.put('member_key', 'hash1',
+    const raced = await crosswalk.put('subject_id', 'hash1',
       { gif: 'gif_b', date: '2026-12-01' });
     assert.strictEqual(raced.gif, 'gif_a', 'conditional put must not overwrite');
     const putCmd = sent.find((c) => c instanceof commands.PutCommand);
@@ -349,7 +349,7 @@ const RAW_CSV =
     // TTL = start of date + window + 1 day.
     assert.strictEqual(putCmd.input.Item.ttl,
       Math.floor(Date.parse('2026-12-09T00:00:00Z') / 1000));
-    assert.deepStrictEqual(await crosswalk.get('member_key', 'hash1'),
+    assert.deepStrictEqual(await crosswalk.get('subject_id', 'hash1'),
       { gif: 'gif_a', date: '2026-12-01' });
     assert.strictEqual(await crosswalk.get('bike_id', 'hash1'), null,
       'namespaces are separate partitions');

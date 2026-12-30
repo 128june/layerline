@@ -2,7 +2,7 @@
    Pseudonymization boundary simulation:
    the tokenized key is a policy-chosen SUBJECT KEY — any identifier
    column, or a combination of columns (composite key). The built-in
-   sample uses member_key; the USGS preset uses event_id; ingested
+   sample uses subject_id; the USGS preset uses event_id; ingested
    tables pick their own. Plaintext subject-key values enter L1 only;
    daily_hash = HMAC(salt_D, namespace + value); each subject key has
    its own crosswalk namespace mapping daily_hash -> stable token
@@ -109,10 +109,10 @@
 
   /* ---------- Ontology-lite + governance-lite metadata ---------- */
   var COLUMNS = [
-    { name: 'member_key', entity: 'Member', concept: 'Identifier', sensitivity: 'identifier',
+    { name: 'subject_id', entity: 'Member', concept: 'Identifier', sensitivity: 'identifier',
       treatment: 'tokenize', target: 'gif', crossesBoundary: true, retention: 'crosswalk entry: 7 days',
       policy: 'Subject key of the sample schema. Any identifier column (or column ' +
-        'combination) can be the subject key; here it is member_key. Plaintext stays ' +
+        'combination) can be the subject key; here it is subject_id. Plaintext stays ' +
         'inside L1. Only the stable pseudonym (gif) crosses.' },
     { name: 'name', entity: 'Member', concept: 'PersonName', sensitivity: 'identifier',
       treatment: 'delete', target: null, crossesBoundary: false, retention: 'not retained past L1',
@@ -139,10 +139,10 @@
 
   var ENTITIES = [
     { name: 'Member', description: 'A person. In the sample schema, identified in L0 by ' +
-      'member_key and in L2 only by gif.' },
+      'subject_id and in L2 only by gif.' },
     { name: 'Event', description: 'An activity by a member (login, view, purchase, refund).' },
     { name: 'SubjectKey', description: 'Not a table: the role any identifier column (or ' +
-      'column combination) plays when policy tokenizes it. member_key in the sample, ' +
+      'column combination) plays when policy tokenizes it. subject_id in the sample, ' +
       'event_id in the USGS preset, a bike id or building name elsewhere. Each subject ' +
       'key gets its own crosswalk namespace, so the same value under two subject keys ' +
       'never resolves to the same token.' }
@@ -261,15 +261,15 @@
     return d.toISOString().slice(0, 10);
   }
   var PERSONAS = [
-    { id: 'A', label: 'Daily member', member_key: 1001, name: '김민준', phone: '010-1234-1001',
+    { id: 'A', label: 'Daily member', subject_id: 1001, name: '김민준', phone: '010-1234-1001',
       birth_date: '1991-03-14', region_detail: '서울특별시 강남구 역삼동',
       days: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
       story: 'Appears every day. Salt rotates daily, gif never changes.' },
-    { id: 'B', label: 'Returns after 3 days', member_key: 1002, name: '이서연', phone: '010-1234-1002',
+    { id: 'B', label: 'Returns after 3 days', subject_id: 1002, name: '이서연', phone: '010-1234-1002',
       birth_date: '1987-07-02', region_detail: '경기도 성남시 분당구',
       days: [0, 1, 2, 6, 8, 10, 12],
       story: 'Absent 3 days, returns inside the 7-day window: same gif.' },
-    { id: 'C', label: 'Returns after 10 days', member_key: 1003, name: '박도현', phone: '010-1234-1003',
+    { id: 'C', label: 'Returns after 10 days', subject_id: 1003, name: '박도현', phone: '010-1234-1003',
       birth_date: '1979-11-25', region_detail: '부산광역시 해운대구 우동',
       days: [0, 1, 12, 13],
       story: 'Absent 10 days, outside the window: forgotten, new gif.' }
@@ -307,7 +307,7 @@
       seq++;
       rows.push({
         day: day,
-        member_key: member.member_key,
+        subject_id: member.subject_id,
         name: member.name,
         phone: member.phone,
         birth_date: member.birth_date,
@@ -326,7 +326,7 @@
     for (var i = 0; i < 36; i++) {
       var birthYear = 1965 + Math.floor(rnd() * 41);
       members.push({
-        member_key: 2000 + i,
+        subject_id: 2000 + i,
         name: family[Math.floor(rnd() * family.length)] + given[Math.floor(rnd() * given.length)],
         phone: '010-' + (1000 + Math.floor(rnd() * 9000)) + '-' + (1000 + Math.floor(rnd() * 9000)),
         birth_date: birthYear + '-' + ('0' + (1 + Math.floor(rnd() * 12))).slice(-2) + '-' +
@@ -345,18 +345,18 @@
     }
 
     // Injected quality problems (duplicates / format errors)
-    var dupSource = rows.filter(function (r) { return r.member_key === 1001 && r.day === 2; })[0];
+    var dupSource = rows.filter(function (r) { return r.subject_id === 1001 && r.day === 2; })[0];
     if (dupSource) rows.push(Object.assign({}, dupSource));
-    rows.push({ day: 4, member_key: '', name: '미상', phone: '010-0000-0000', birth_date: '1990-01-01',
+    rows.push({ day: 4, subject_id: '', name: '미상', phone: '010-0000-0000', birth_date: '1990-01-01',
       region_detail: '서울특별시 중구 명동', event_type: 'purchase', amount: 15000,
       event_at: '2026-12-05T10:00:00+09:00' });
-    rows.push({ day: 5, member_key: 2007, name: '오류행', phone: '010-1111-2222', birth_date: '1995-05-05',
+    rows.push({ day: 5, subject_id: 2007, name: '오류행', phone: '010-1111-2222', birth_date: '1995-05-05',
       region_detail: '경기도 용인시 수지구', event_type: 'purchase', amount: 'N/A',
       event_at: '2026-12-06T11:00:00+09:00' });
-    rows.push({ day: 7, member_key: 2011, name: '시간오류', phone: '010-3333-4444', birth_date: '1988-08-08',
+    rows.push({ day: 7, subject_id: 2011, name: '시간오류', phone: '010-3333-4444', birth_date: '1988-08-08',
       region_detail: '인천광역시 남동구 구월동', event_type: 'login', amount: 0,
       event_at: '2026-13-45 99:99' });
-    var dup2 = rows.filter(function (r) { return r.day === 9 && r.member_key >= 2000; })[0];
+    var dup2 = rows.filter(function (r) { return r.day === 9 && r.subject_id >= 2000; })[0];
     if (dup2) rows.push(Object.assign({}, dup2));
 
     rows.sort(function (a, b) { return a.day - b.day; });
@@ -400,13 +400,13 @@
        name    crosswalk namespace (defaults to columns joined by '+')
        columns one identifier column, or several for a composite key
        target  conformed-layer field the token is written to
-     The sample schema's subject key is member_key -> gif; nothing in
+     The sample schema's subject key is subject_id -> gif; nothing in
      the engine requires that column to exist. */
   var RETURN_WINDOW_DAYS = 7;
   var MASTER_SECRET = 'layerline-demo-master-secret'; // simulation only; production: KMS
 
   var SAMPLE_SUBJECT_KEYS = [
-    { name: 'member_key', columns: ['member_key'], target: 'gif' }
+    { name: 'subject_id', columns: ['subject_id'], target: 'gif' }
   ];
 
   function saltForDate(dateStr) {
@@ -417,7 +417,7 @@
   // two subject keys produces unrelated daily hashes and tokens.
   function dailyHash(day, value, namespace) {
     return hmacSha256Hex(saltForDay(day),
-      String(namespace || 'member_key') + '\u0000' + String(value));
+      String(namespace || 'subject_id') + '\u0000' + String(value));
   }
 
   function normalizeSubjectKeys(subjectKeys, allowEmpty) {
@@ -473,7 +473,7 @@
       gifCounter: 0, prunedTotal: 0, seenSignatures: new Set()
     };
     // Alias for the sample namespace (legacy readers/tests).
-    state.crosswalk = crosswalkFor(state, 'member_key');
+    state.crosswalk = crosswalkFor(state, 'subject_id');
     return state;
   }
   function crosswalkFor(state, namespace) {
@@ -491,7 +491,7 @@
      issueToken(value, seq) may override token format (USGS preset);
      the crosswalk/window rules are identical either way. */
   function coRegister(state, day, value, namespace, issueToken) {
-    namespace = namespace || 'member_key';
+    namespace = namespace || 'subject_id';
     var crosswalk = crosswalkFor(state, namespace);
     var today = dailyHash(day, value, namespace);
     if (crosswalk.has(today)) {
@@ -593,8 +593,8 @@
       allRejects = allRejects.concat(result.rejects);
       var personas = {};
       PERSONAS.forEach(function (p) {
-        var reg = result.registrations.member_key &&
-          result.registrations.member_key[p.member_key];
+        var reg = result.registrations.subject_id &&
+          result.registrations.subject_id[p.subject_id];
         personas[p.id] = reg
           ? { present: true, gif: reg.gif, hash: reg.hash, kind: reg.kind }
           : { present: false };

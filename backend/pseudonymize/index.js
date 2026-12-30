@@ -1,10 +1,10 @@
 /* Layerline pseudonymize Lambda — sample-schema boundary API.
  *
- * POST { "rows": [ {member_key, name, phone, birth_date, region_detail,
+ * POST { "rows": [ {subject_id, name, phone, birth_date, region_detail,
  *                    event_type, amount, event_at}, ... ],
  *        "date": "2026-12-01",
- *        "subjectKeys": [{ "name": "member_key",
- *                          "columns": ["member_key"], "target": "gif" }] }
+ *        "subjectKeys": [{ "name": "subject_id",
+ *                          "columns": ["subject_id"], "target": "gif" }] }
  * subjectKeys is optional and defaults to the sample schema. The
  * tokenized key is a policy choice: any identifier column (or column
  * combination) can be a subject key, each in its own crosswalk

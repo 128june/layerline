@@ -56,7 +56,7 @@ check('persona C returns after 10 absent days with a NEW gif (forgotten)', () =>
 
 check('conformed output carries no plaintext identifiers', () => {
   for (const r of result.conformed) {
-    assert.ok(!('member_key' in r) && !('name' in r) && !('phone' in r) &&
+    assert.ok(!('subject_id' in r) && !('name' in r) && !('phone' in r) &&
               !('birth_date' in r) && !('region_detail' in r), JSON.stringify(r));
     assert.ok(/^gif_[0-9a-f]{8}$/.test(r.gif));
     assert.ok(/^\d0s\+?$/.test(r.age_band) || r.age_band === 'unknown');
@@ -72,7 +72,7 @@ check('generalization: birth_date -> age band, region_detail -> coarse', () => {
 check('quality rejects include duplicates and format errors with reasons', () => {
   const reasons = Object.keys(result.stats.rejectReasons);
   assert.ok(reasons.some(r => r.includes('duplicate')), reasons.join(';'));
-  assert.ok(reasons.some(r => r.includes('missing member_key')), reasons.join(';'));
+  assert.ok(reasons.some(r => r.includes('missing subject_id')), reasons.join(';'));
   assert.ok(reasons.some(r => r.includes('invalid amount')), reasons.join(';'));
   assert.ok(reasons.some(r => r.includes('invalid timestamp')), reasons.join(';'));
   assert.strictEqual(result.stats.rawTotal,
@@ -96,7 +96,7 @@ check('re-running the same day reuses the same gif (idempotent)', () => {
   assert.ok(second.rejects.every(r => r.reason === 'duplicate row'));
   const reg = E.coRegister(state, 0, 1001);
   assert.strictEqual(reg.kind, 'existing');
-  assert.strictEqual(reg.gif, first.registrations.member_key[1001].gif);
+  assert.strictEqual(reg.gif, first.registrations.subject_id[1001].gif);
 });
 
 check('window boundary: return on day+7 keeps gif, day+8 does not', () => {
@@ -110,8 +110,8 @@ check('window boundary: return on day+7 keeps gif, day+8 does not', () => {
 
 // Ingestion helpers
 check('parseDelimited handles CSV with quotes and TSV', () => {
-  const csv = E.parseDelimited('member_key,name,amount\n1001,"김,민준","₩12,000"\n1002,이서연,3000');
-  assert.deepStrictEqual(csv.headers, ['member_key', 'name', 'amount']);
+  const csv = E.parseDelimited('subject_id,name,amount\n1001,"김,민준","₩12,000"\n1002,이서연,3000');
+  assert.deepStrictEqual(csv.headers, ['subject_id', 'name', 'amount']);
   assert.strictEqual(csv.rows[0].name, '김,민준');
   const tsv = E.parseDelimited('a\tb\n1\t2');
   assert.strictEqual(tsv.rows[0].b, '2');
@@ -124,7 +124,7 @@ check('parseJSONTables finds array payload', () => {
 check('classifyColumn suggests sensitivity by name pattern (EN/KO)', () => {
   assert.strictEqual(E.classifyColumn('phone_number').treatment, 'delete');
   assert.strictEqual(E.classifyColumn('전화번호').concept, 'ContactInfo');
-  assert.strictEqual(E.classifyColumn('member_key').treatment, 'tokenize');
+  assert.strictEqual(E.classifyColumn('subject_id').treatment, 'tokenize');
   assert.strictEqual(E.classifyColumn('birth_date').sensitivity, 'quasi');
   assert.strictEqual(E.classifyColumn('amount').concept, 'MonetaryAmount');
   assert.strictEqual(E.classifyColumn('created_at').concept, 'EventTime');
@@ -155,15 +155,15 @@ check('non-finite amounts and implausible ages are rejected/unknown', () => {
   assert.strictEqual(E.ageBand('1800-01-01'), 'unknown');
 });
 
-check('invalid member_key types and missing event_type are handled', () => {
+check('invalid subject_id types and missing event_type are handled', () => {
   const state = E.createState();
   const res = E.processDay(state, 0, [
-    { member_key: { id: 1 }, event_type: 'login', amount: 0, event_at: '2026-12-01T09:00' },
-    { member_key: 42, amount: 0, event_at: '2026-12-01T09:00' },
-    { member_key: ' 42 ', event_type: ' ', amount: '0', event_at: '2026/12/01 09:00' }
+    { subject_id: { id: 1 }, event_type: 'login', amount: 0, event_at: '2026-12-01T09:00' },
+    { subject_id: 42, amount: 0, event_at: '2026-12-01T09:00' },
+    { subject_id: ' 42 ', event_type: ' ', amount: '0', event_at: '2026/12/01 09:00' }
   ]);
   assert.strictEqual(res.rejects.length, 2);
-  assert.strictEqual(res.rejects[0].reason, 'invalid member_key');
+  assert.strictEqual(res.rejects[0].reason, 'invalid subject_id');
   assert.strictEqual(res.rejects[1].reason, 'duplicate row');
   assert.strictEqual(res.conformed[0].event_type, 'unknown');
 });
@@ -187,7 +187,7 @@ check('parser and classifier edge cases', () => {
   assert.strictEqual(E.classifyColumn('계좌번호').sensitivity, 'identifier');
 });
 
-// Subject-key generalization: member_key is one case, not the design.
+// Subject-key generalization: subject_id is one case, not the design.
 check('composite subject key: same combination keeps gif, different part differs', () => {
   const state = E.createState();
   const spec = { name: 'phone+birth', columns: ['phone', 'birth_date'], target: 'gif' };
@@ -203,15 +203,15 @@ check('composite subject key: same combination keeps gif, different part differs
 
 check('namespace separation: same value, two subject keys, different gifs', () => {
   const state = E.createState();
-  const a = E.coRegister(state, 0, '1234', 'member_key');
+  const a = E.coRegister(state, 0, '1234', 'subject_id');
   const b = E.coRegister(state, 0, '1234', 'bike_id');
   assert.notStrictEqual(a.gif, b.gif);
   assert.notStrictEqual(a.hash, b.hash);
-  assert.strictEqual(E.crosswalkFor(state, 'member_key').size, 1);
+  assert.strictEqual(E.crosswalkFor(state, 'subject_id').size, 1);
   assert.strictEqual(E.crosswalkFor(state, 'bike_id').size, 1);
   // Each namespace still bridges its own window independently.
   assert.strictEqual(E.coRegister(state, 5, '1234', 'bike_id').gif, b.gif);
-  assert.notStrictEqual(E.coRegister(state, 20, '1234', 'member_key').gif, a.gif);
+  assert.notStrictEqual(E.coRegister(state, 20, '1234', 'subject_id').gif, a.gif);
 });
 
 check('subject key spec validation rejects duplicate names/targets', () => {

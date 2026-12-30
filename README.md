@@ -248,3 +248,14 @@ workplace-efficiency tag, Agent Toolkit evidence.
   (SSRF-guarded), so CORS no longer blocks it; if the proxy is
   unreachable the UI falls back to a direct browser fetch and says so.
 - Sample data is synthetic. No real personal data is used anywhere.
+
+## License
+
+[MIT](LICENSE) © 2026 128june.
+
+## AWS Agent Toolkit
+
+The official `aws-amplify` skill from the AWS Agent Toolkit was
+installed and used to review this deployment; the install log and
+review notes are in
+[docs/agent-toolkit-proof.md](docs/agent-toolkit-proof.md).

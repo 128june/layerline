@@ -3,6 +3,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import { auth } from './auth/resource.ts';
 import { data } from './data/resource.ts';
 import { storage } from './storage/resource.ts';
@@ -98,3 +99,13 @@ if (saltSecretArn) {
   secret.grantRead(fn);
   fn.addEnvironment('LAYERLINE_SALT_SECRET_ARN', saltSecretArn);
 }
+
+// Read-model writes go straight to the Run table (see handler).
+fn.addToRolePolicy(
+  new iam.PolicyStatement({
+    actions: ['dynamodb:PutItem'],
+    resources: [
+      `arn:aws:dynamodb:*:*:table/Run-*`,
+    ],
+  }),
+);

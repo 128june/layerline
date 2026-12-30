@@ -84,7 +84,9 @@ async function ingest(payload: Record<string, unknown>) {
     { authMode: 'userPool' },
   );
   if (errors?.length) throw new Error(errors[0].message);
-  return data as { run: Record<string, unknown> };
+  return (typeof data === 'string' ? JSON.parse(data) : data) as {
+    run: Record<string, unknown>;
+  };
 }
 
 declare global {

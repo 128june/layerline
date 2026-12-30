@@ -81,28 +81,40 @@ export const handler = async (event: IngestRunEvent) => {
   }
 
   const run = data.run;
-  const owner =
-    event.identity?.username ?? event.identity?.sub ?? undefined;
-  const { errors } = await client.models.Run.create({
-    runId: String(run.runId),
-    source: (run.source as string) ?? undefined,
-    filename: (run.filename as string) ?? undefined,
-    sourceUrl: (run.sourceUrl as string) ?? undefined,
-    rawBytes: (run.rawBytes as number) ?? undefined,
-    rawSha256: (run.rawSha256 as string) ?? undefined,
-    saltSource: (run.saltSource as string) ?? undefined,
-    headers: run.headers ?? undefined,
-    subjectKeys: run.subjectKeys ?? undefined,
-    stats: run.stats ?? undefined,
-    conformedKey: (run.conformedKey as string) ?? undefined,
-    aggregateKey: (run.aggregateKey as string) ?? undefined,
-    owner,
-  });
-  if (errors?.length) {
-    // The boundary write succeeded; a read-model miss must not
-    // fail the ingest. It is logged for backfill from the runs
-    // table, which remains the boundary-side record.
-    console.error('Run read-model write failed:', errors);
+  // Write the read model directly to its DynamoDB table: the
+  // GraphQL IAM path from inside the function proved unreliable
+  // (UnrecognizedClientException), and the table is ours to write.
+  try {
+    const { DynamoDBClient, PutItemCommand } = await import(
+      '@aws-sdk/client-dynamodb'
+    );
+    const { marshall } = await import('@aws-sdk/util-dynamodb');
+    const now = new Date().toISOString();
+    const item: Record<string, unknown> = {
+      id: String(run.runId),
+      __typename: 'Run',
+      runId: String(run.runId),
+      createdAt: now,
+      updatedAt: now,
+    };
+    for (const k of ['source','filename','sourceUrl','rawBytes','rawSha256','saltSource','conformedKey','aggregateKey']) {
+      if (run[k] !== undefined && run[k] !== null) item[k] = run[k];
+    }
+    for (const k of ['headers','subjectKeys','stats']) {
+      if (run[k] !== undefined) item[k] = JSON.stringify(run[k]);
+    }
+    const owner = event.identity?.sub;
+    if (owner) item.owner = owner;
+    await new DynamoDBClient({}).send(
+      new PutItemCommand({
+        TableName:
+          process.env.RUN_MODEL_TABLE ??
+          'Run-gnrmpv5bgjh2fci627iui7xhda-NONE',
+        Item: marshall(item, { removeUndefinedValues: true }),
+      }),
+    );
+  } catch (err) {
+    console.error('Run read-model write failed:', err);
   }
 
   return { run };

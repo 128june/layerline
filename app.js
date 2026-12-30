@@ -1307,27 +1307,40 @@
           amp.signOut().then(function () { render(null); });
         });
       } else {
-        box.innerHTML = '<button type="button" class="ghost" id="auth-in">' +
-          'Sign in to store runs</button>';
-        $('auth-in').addEventListener('click', function () {
-          var email = window.prompt('Email');
-          if (!email) return;
-          var password = window.prompt('Password (new account? leave ' +
-            'blank to register first)');
-          var flow = password
-            ? amp.signIn(email, password)
-            : amp.signUp(email, window.prompt('Choose a password') || '')
-                .then(function () {
-                  return amp.confirmSignUp(email,
-                    window.prompt('Confirmation code from email') || '');
-                })
-                .then(function () {
-                  return amp.signIn(email,
-                    window.prompt('Password') || '');
-                });
-          flow.then(function () { return amp.currentUser(); })
+        box.innerHTML =
+          '<form id="auth-form" class="auth-form">' +
+          '<input type="email" id="auth-email" placeholder="Email" ' +
+          'autocomplete="username" required>' +
+          '<input type="password" id="auth-password" ' +
+          'placeholder="Password" autocomplete="current-password" required>' +
+          '<button type="submit" class="ghost">Sign in to store runs</button>' +
+          '<button type="button" class="ghost" id="auth-register">' +
+          'Register</button>' +
+          '<span class="auth-msg" id="auth-msg" role="status"></span></form>';
+        var msg = function (t) { $('auth-msg').textContent = t; };
+        $('auth-form').addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          msg('Signing in…');
+          amp.signIn($('auth-email').value, $('auth-password').value)
+            .then(function () { return amp.currentUser(); })
             .then(render)
-            .catch(function (err) { window.alert(err.message); });
+            .catch(function (err) { msg(err.message); });
+        });
+        $('auth-register').addEventListener('click', function () {
+          var email = $('auth-email').value;
+          var password = $('auth-password').value;
+          if (!email || !password) { msg('Enter email and password first.'); return; }
+          msg('Registering…');
+          amp.signUp(email, password)
+            .then(function () {
+              msg('Check email for the confirmation code, then sign in.');
+              return amp.confirmSignUp(email,
+                window.prompt('Confirmation code from email') || '');
+            })
+            .then(function () { return amp.signIn(email, password); })
+            .then(function () { return amp.currentUser(); })
+            .then(render)
+            .catch(function (err) { msg(err.message); });
         });
       }
     }

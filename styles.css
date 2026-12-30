@@ -349,3 +349,4 @@ table.run-info-table td { font-size: 13.5px; }
   table.run-info-table th { width: 104px; font-size: 12px; }
   table.run-info-table td { font-size: 12.5px; }
 }
+.auth-form{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.auth-form input{padding:6px 8px;border:1px solid var(--line,#ccc);border-radius:6px;background:transparent;color:inherit}.auth-msg{font-size:12px}

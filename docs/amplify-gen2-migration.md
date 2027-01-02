@@ -1,10 +1,20 @@
 # Amplify Gen 2 migration — design, boundary, rollout
 
-Status: **defined and type-checked locally, not deployed.** The live
-site still runs the static front end plus the hand-deployed Lambdas.
-Nothing in this change breaks the live build: `amplify.yml` is
-untouched, and the front-end bundle degrades to demo mode when
-`amplify_outputs.json` is absent.
+Status: **deployed (2026-12-30).** The Amplify Gen 2 backend now runs
+with the live site at layerline.amplify.app: the committed
+`amplify_outputs.json` (from the deployed backend stack) points the
+front end at Cognito auth, the AppSync + DynamoDB `Run` read model
+(guest read-only), and the authenticated `ingestRun` mutation, and
+`amplify.yml` runs `pipeline-deploy`. The legacy public `POST /ingest`
+and `GET /runs` Function URLs are retired: `apiEndpoint` and
+`serveApiEndpoint` are empty in `config.js`, leaving only the stateless
+fetch-proxy and pseudonymize helper URLs. The design notes, local
+verification and rollout plan below are kept as written for history —
+those rollout steps were carried out from 2026-12-30 (deploy, build-spec
+switch, endpoint retirement in `config.js`), and the live site was
+re-checked on 2027-01-02 (sign-in gate on writes, guest read of the run
+history). The front-end bundle still degrades to demo
+mode when `amplify_outputs.json` is absent.
 
 ## Why
 

@@ -93,21 +93,26 @@ Around the pipeline:
   data — the preset demonstrates the pipeline structure on live open data.
   Data: U.S. Geological Survey (USGS), US public domain.
 
-### Amplify Gen 2 backend (defined, rollout pending)
+### Amplify Gen 2 backend (deployed)
 
 The full-stack backend is declared in TypeScript under `amplify/`
-(Agent Toolkit Amplify skill, Gen 2): `defineAuth` (email sign-in,
-Cognito), `defineData` (AppSync + DynamoDB `Run` read model — owner
-CRUD, guest read-only history), `defineStorage` (published mart
-artifacts only), and `defineFunction` (the authenticated `ingestRun`
-mutation, reusing the same `backend/api` boundary code). Boundary
-writes require sign-in; the sample/USGS demo stays anonymous.
+(Agent Toolkit Amplify skill, Gen 2) and deployed with the Amplify
+Hosting site: `defineAuth` (email sign-in, Cognito), `defineData`
+(AppSync + DynamoDB `Run` read model — owner CRUD, guest read-only
+history), `defineStorage` (published mart artifacts only), and
+`defineFunction` (the authenticated `ingestRun` mutation, reusing the
+same `backend/api` boundary code). Boundary writes require sign-in;
+anonymous visitors run the sample/USGS demo in the browser and can
+read the Step 3 run history (guest read) without an account.
 
 The raw bucket, boundary mart bucket, crosswalk table and salt
 secret deliberately stay hand-managed with their existing policies;
 `amplify/backend.ts` imports them by name and grants only the ingest
-function access. No serving path can read originals. Design,
-verification status and the approval-gated rollout order:
+function access. No serving path can read originals. The legacy
+public `POST /ingest` and `GET /runs` endpoints are retired:
+`apiEndpoint` and `serveApiEndpoint` are empty in `config.js`, and
+only the stateless fetch-proxy and pseudonymize helper URLs remain.
+Design and rollout notes:
 [docs/amplify-gen2-migration.md](docs/amplify-gen2-migration.md).
 
 ## Pages
@@ -232,27 +237,35 @@ adapter contracts (conditional puts, TTL, `IfNoneMatch`).
 
 The front end is live at **https://layerline.amplify.app** (Amplify
 Hosting, ap-southeast-2 — the free plan does not offer Seoul; main
-pushes auto-deploy). `amplify.yml` mirrors the verified console build
-settings (install `true`, build = engine+USGS tests, output `.`).
+pushes auto-deploy). `amplify.yml` runs Amplify Gen 2 `pipeline-deploy`
+for the backend, then `npm test` and `npm run build:client` for the
+front end.
 
-The backend is **deployed** in ap-southeast-2: raw/mart S3 buckets
-(Block Public Access, SSE, versioning, raw bucket policy), DynamoDB
-crosswalk (TTL) + runs tables, a Secrets Manager master secret, and
-four Lambdas — `backend/api/` twice (ingest role / serve role per
-`backend/iam/`), `backend/fetch-proxy/`, `backend/pseudonymize/` —
-behind Function URLs wired into `config.js`. Smoke tests passed:
-ingest stores and returns 201, serve `GET /runs` returns 200, and the
-fetch proxy rejects private-IP URLs with 403. Details in
+The backend is **deployed** in ap-southeast-2 and fronted by the
+Amplify Gen 2 backend described above: Cognito auth, the AppSync +
+DynamoDB `Run` read model (guest read-only), and the authenticated
+`ingestRun` mutation. Behind it stay the hand-managed raw/mart S3
+buckets (Block Public Access, SSE, versioning, raw bucket policy),
+DynamoDB crosswalk (TTL) + runs tables, a Secrets Manager master
+secret, and the `backend/api`, `backend/fetch-proxy/`,
+`backend/pseudonymize/` Lambdas. The legacy public `POST /ingest` and
+`GET /runs` Function URLs are **retired**: `apiEndpoint` and
+`serveApiEndpoint` are empty in `config.js`, and only the stateless
+fetch-proxy and pseudonymize helper URLs remain. Details in
 `backend/README.md`.
 
-**Demo mode — read before ingesting.** The Function URLs are public
-demo endpoints with no authentication. Per-IP rate limiting (writes
-10/min, reads 60/min), an in-flight write cap, and body/row caps brake
-abuse, but they are not access control. **Never submit real personal
-data to this demo.** Production deployment requires authentication and
-edge throttling (API Gateway / WAF) in front of the boundary.
+**Demo mode — read before ingesting.** Storing a run requires signing
+in: boundary writes go through the authenticated Amplify `ingestRun`
+mutation, and AppSync rejects anonymous writes. Without an account the
+sample, USGS and pasted tables run only in the browser and nothing is
+stored, but the Step 3 run history is readable without an account
+(guest read on the `Run` model) — it returns run metadata only, never
+originals. **Never submit real personal data to this demo.** The
+boundary still applies body/row caps, and the fetch proxy and
+pseudonymize demo helpers are public stateless URLs.
 
-Honest limits: authentication is follow-up work (API Gateway), and per-function
+Honest limits: sign-in covers the write path only (reads on the `Run`
+model are public guest read), and per-function
 reserved concurrency is not set because the account concurrency limit
 is 10, so the account limit itself is the current cost/abuse ceiling.
 **Cost guardrails**: AWS Budgets alert is set; everything is sized for

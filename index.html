@@ -92,9 +92,11 @@
       any identifier column, or several combined — then runs the table through the same
       boundary shown in Step 2 (Process): delete, generalize, tokenize, hold-for-review.</p>
     <p class="demo-notice"><strong>Public demo — do not submit real personal data.</strong>
-      The storage endpoints behind this page are unauthenticated demo endpoints
-      (per-IP rate-limited). Use synthetic or open data only; a production
-      deployment must put authentication and throttling in front of the boundary.
+      Storing a run requires signing in: boundary writes go through the
+      authenticated Amplify <code>ingestRun</code> mutation, and the legacy
+      unauthenticated storage endpoints are retired. Without an account, the
+      sample, USGS and pasted tables run only in your browser and nothing is
+      stored. Use synthetic or open data only.
       공개 데모입니다 — 실제 개인정보를 투입하지 마세요.</p>
 
     <div class="preset-block">
@@ -252,11 +254,13 @@
   <section id="runs" class="card">
     <p class="eyebrow">Stored runs · 저장된 실행</p>
     <h2>Run history from the mart layer <span class="ko">실행 이력</span></h2>
-    <p class="section-lede">When the storage API is configured, each ingestion
-      stores its original byte-for-byte in the raw bucket (boundary-side only)
-      and derives conformed output into the mart layer. This list is served
-      from the mart layer and run metadata — the serving path has no raw
-      access and cannot return originals.</p>
+    <p class="section-lede">Each signed-in ingestion stores its original
+      byte-for-byte in the raw bucket (boundary-side only), derives conformed
+      output into the mart layer, and writes run metadata to the Amplify Data
+      <code>Run</code> model. This list reads that metadata from Amplify Data
+      (guest read — no sign-in needed to view it); storing a run requires
+      signing in through the authenticated <code>ingestRun</code> mutation.
+      The serving path has no raw access and cannot return originals.</p>
     <button type="button" id="runs-load">Load stored runs 실행 이력 불러오기</button>
     <div id="runs-list"></div>
     <div id="runs-detail"></div>
@@ -272,10 +276,10 @@
 </div>
 
   <footer class="foot">
-    <p><strong>Public demo:</strong> unauthenticated, rate-limited demo endpoints — never submit real personal data; production requires authentication and throttling. Layerline prototype v0 — Salts and gifs are deterministic for reproducibility;
+    <p><strong>Public demo — do not submit real personal data.</strong> Anonymous visitors can run the sample, USGS and pasted tables in the browser and read the Step 3 run history (guest read via Amplify Data); storing a run requires signing in through the authenticated Amplify <code>ingestRun</code> mutation, and the legacy unauthenticated storage endpoints are retired. Layerline prototype v0 — salts and gifs are deterministic for reproducibility;
       production holds keys in KMS/Secrets Manager, issues random UUID gifs, and runs the boundary
       as Lambda with S3 raw storage and DynamoDB metadata. Live at
-      layerline.amplify.app; backend storage activates when config.js endpoints are set.</p>
+      layerline.amplify.app on Amplify Hosting with the Amplify Gen 2 backend; <code>config.js</code> keeps only the stateless fetch-proxy and pseudonymize helper URLs.</p>
   </footer>
 </main>
 

@@ -93,21 +93,26 @@ Around the pipeline:
   data — the preset demonstrates the pipeline structure on live open data.
   Data: U.S. Geological Survey (USGS), US public domain.
 
-### Amplify Gen 2 backend (defined, rollout pending)
+### Amplify Gen 2 backend (deployed)
 
 The full-stack backend is declared in TypeScript under `amplify/`
-(Agent Toolkit Amplify skill, Gen 2): `defineAuth` (email sign-in,
-Cognito), `defineData` (AppSync + DynamoDB `Run` read model — owner
-CRUD, guest read-only history), `defineStorage` (published mart
-artifacts only), and `defineFunction` (the authenticated `ingestRun`
-mutation, reusing the same `backend/api` boundary code). Boundary
-writes require sign-in; the sample/USGS demo stays anonymous.
+(Agent Toolkit Amplify skill, Gen 2) and deployed with the Amplify
+Hosting site: `defineAuth` (email sign-in, Cognito), `defineData`
+(AppSync + DynamoDB `Run` read model — owner CRUD, guest read-only
+history), `defineStorage` (published mart artifacts only), and
+`defineFunction` (the authenticated `ingestRun` mutation, reusing the
+same `backend/api` boundary code). Boundary writes require sign-in;
+anonymous visitors run the sample/USGS demo in the browser and can
+read the Step 3 run history (guest read) without an account.
 
 The raw bucket, boundary mart bucket, crosswalk table and salt
 secret deliberately stay hand-managed with their existing policies;
 `amplify/backend.ts` imports them by name and grants only the ingest
-function access. No serving path can read originals. Design,
-verification status and the approval-gated rollout order:
+function access. No serving path can read originals. The legacy
+public `POST /ingest` and `GET /runs` endpoints are retired:
+`apiEndpoint` and `serveApiEndpoint` are empty in `config.js`, and
+only the stateless fetch-proxy and pseudonymize helper URLs remain.
+Design and rollout notes:
 [docs/amplify-gen2-migration.md](docs/amplify-gen2-migration.md).
 
 ## Pages

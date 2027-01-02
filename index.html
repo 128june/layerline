@@ -92,9 +92,11 @@
       any identifier column, or several combined — then runs the table through the same
       boundary shown in Step 2 (Process): delete, generalize, tokenize, hold-for-review.</p>
     <p class="demo-notice"><strong>Public demo — do not submit real personal data.</strong>
-      The storage endpoints behind this page are unauthenticated demo endpoints
-      (per-IP rate-limited). Use synthetic or open data only; a production
-      deployment must put authentication and throttling in front of the boundary.
+      Storing a run requires signing in: boundary writes go through the
+      authenticated Amplify <code>ingestRun</code> mutation, and the legacy
+      unauthenticated storage endpoints are retired. Without an account, the
+      sample, USGS and pasted tables run only in your browser and nothing is
+      stored. Use synthetic or open data only.
       공개 데모입니다 — 실제 개인정보를 투입하지 마세요.</p>
 
     <div class="preset-block">
